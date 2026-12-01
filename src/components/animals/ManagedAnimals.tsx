@@ -514,7 +514,7 @@ export function ManagedAnimals({
           opEuthMethod === "other"
             ? opEuthCustom.trim()
             : opEuthMethod === "humane"
-              ? "安乐死"
+              ? "处死"
               : opEuthMethod === "brain_harvest"
                 ? "取脑"
                 : opEuthMethod === "cervical"
@@ -1207,9 +1207,9 @@ export function ManagedAnimals({
     return String(row[key as keyof ManagedAnimal] ?? "");
   }
 
-  const SortTh = ({ col, label }: { col: SortKey; label: string }) => (
+  const SortTh = ({ col, label, className }: { col: SortKey; label: string; className?: string }) => (
     <th
-      className="cursor-pointer whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold text-thu hover:text-thu-dark"
+      className={clsx("cursor-pointer whitespace-nowrap px-3 py-2.5 text-left text-[11px] font-semibold text-thu hover:text-thu-dark", className)}
       onClick={() => toggleSort(col)}
     >
       {label} {sortKey === col ? (sortAsc ? "↑" : "↓") : ""}
@@ -1534,7 +1534,7 @@ export function ManagedAnimals({
               <table className="w-full min-w-[1280px] border-collapse text-sm">
                 <thead>
                   <tr className="border-b border-[#E0D4E8] bg-[#F3EAF6]">
-                    <th className="px-3 py-2.5">
+                    <th className="sticky left-0 z-40 w-11 bg-[#F3EAF6] px-3 py-2.5">
                       <input
                         type="checkbox"
                         checked={paged.length > 0 && paged.every((r) => selected.has(r.id))}
@@ -1551,7 +1551,7 @@ export function ManagedAnimals({
                           {columnLabels[key]}
                         </th>
                       ) : (
-                        <SortTh key={key} col={key} label={columnLabels[key]} />
+                        <SortTh key={key} col={key} label={columnLabels[key]} className={clsx((key === "recordingStatus" || key === "status") && "sticky left-11 z-30 min-w-[72px] bg-[#F3EAF6]", key === "id" && "sticky left-[116px] z-30 min-w-[120px] bg-[#F3EAF6]")} />
                       )
                     )}
                     <th className="sticky right-0 bg-[#F3EAF6] px-3 py-2.5 text-left text-[11px] font-semibold text-thu">
@@ -1570,7 +1570,7 @@ export function ManagedAnimals({
                           zebra
                         )}
                       >
-                        <td className="px-3 py-2">
+                        <td className={clsx("sticky left-0 z-20 w-11 px-3 py-2", zebra)}>
                           <input
                             type="checkbox"
                             checked={selected.has(row.id)}
@@ -1595,7 +1595,9 @@ export function ManagedAnimals({
                             key={key}
                             className={clsx(
                               "whitespace-nowrap px-3 py-2 text-xs text-lab-text",
-                              key === "id" && "font-mono font-medium text-thu"
+                              key === "id" && "sticky left-[116px] z-10 min-w-[120px] font-mono font-medium text-thu",
+                              (key === "recordingStatus" || key === "status") && "sticky left-11 z-10 min-w-[72px]",
+                              (key === "id" || key === "recordingStatus" || key === "status") && zebra
                             )}
                           >
                             {key === "id" ? (
@@ -2036,7 +2038,7 @@ export function ManagedAnimals({
               />
               <label>小鼠名<input className="block w-full rounded border p-2" value={customId} onChange={e=>setCustomId(e.target.value)} placeholder="TJ001" /></label>
               <label>笼位<input className="block w-full rounded border p-2" value={enrollCageNumber} onChange={e=>setEnrollCageNumber(e.target.value)} placeholder="1A1" /></label>
-              <label>进入类型<select className="block rounded border p-2" value={entryType} onChange={e=>setEntryType(e.target.value)}>{ENTRY_TYPES.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>{entryType==="other"&&<label>其他类型<input required className="block rounded border p-2" value={entryTypeOther} onChange={e=>setEntryTypeOther(e.target.value)} placeholder="请填写具体类型"/></label>}<label>同笼饲养情况<select className="block rounded border p-2" value={housingType} onChange={e=>setHousingType(e.target.value as HousingType)}>{HOUSING_TYPES.map(type=><option key={type} value={type}>{HOUSING_LABELS[type]}</option>)}</select></label><label>年龄（可自行输入）<div className="flex gap-2"><input required className="min-w-0 flex-1 rounded border p-2" type="number" min="0" max={ageUnit==="days"?1400:200} step={ageUnit==="days"?1:0.5} placeholder="输入年龄" value={ageWeeks} onChange={e=>setAgeWeeks(e.target.value)}/><select aria-label="年龄单位" className="rounded border p-2" value={ageUnit} onChange={e=>{setAgeUnit(e.target.value);setAgeWeeks("");}}><option value="weeks">周龄</option><option value="days">天龄</option></select></div></label>
+              <label>进入类型<select className="block rounded border p-2" value={entryType} onChange={e=>setEntryType(e.target.value)}>{ENTRY_TYPES.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>{entryType==="other"&&<label>其他类型<input required className="block rounded border p-2" value={entryTypeOther} onChange={e=>setEntryTypeOther(e.target.value)} placeholder="请填写具体类型"/></label>}<label>同笼饲养情况<select className="block rounded border p-2" value={housingType} onChange={e=>setHousingType(e.target.value as HousingType)}>{HOUSING_TYPES.map(type=><option key={type} value={type}>{HOUSING_LABELS[type]}</option>)}</select></label><label className="min-w-[230px]">年龄（可自行输入）<div className="mt-1 grid grid-cols-[minmax(110px,1fr)_auto] gap-2"><input required className="min-w-0 rounded border p-2" type="number" min="0" max={ageUnit==="days"?1400:200} step={ageUnit==="days"?1:0.5} placeholder="填写数字" value={ageWeeks} onChange={e=>setAgeWeeks(e.target.value)}/><select aria-label="年龄单位" className="rounded border p-2" value={ageUnit} onChange={e=>{setAgeUnit(e.target.value);setAgeWeeks("");}}><option value="weeks">周龄</option><option value="days">天龄</option></select></div></label>
               <StrainField value={enrollStrain} onChange={setEnrollStrain}/>
               <FluentButton disabled={enrollBusy || !customId.trim() || !enrollStrain.trim()} onClick={() => void submitManualEnroll()}>
                 {enrollBusy ? "录入中…" : "确认录入"}

@@ -143,9 +143,9 @@ export function AssignAnimalOpModal({
         startTime: fromLocalInput(startLocal),
         endTime: fromLocalInput(endLocal),
       });
-      setMsg(o.createOk);
+      setMsg(`派发成功：已通知负责人（${animalIds.length} 只小鼠）`);
       onCreated();
-      setTimeout(onClose, 500);
+      setTimeout(onClose, 900);
     } catch (e) {
       const code=e instanceof Error?e.message:"";
       const messages:Record<string,string>={animal_locked:"小鼠已有未闭环实验，请先完成当前任务和学生确认。",invalid_assignee:"负责人账号尚未激活或无动物操作权限，请重新选择。",invalid_or_unauthorized_animals:"所选小鼠已退出、已处死，或不属于当前账号，请刷新后重选。",account_not_active:"当前账号尚未激活，请联系管理员。",invalid_duration:"结束时间须晚于开始时间。",euthanasia_must_be_last:"处死必须是最后一个步骤。",unauthorized:"登录已过期，请重新登录。",invalid_body:"请完整填写操作、负责人及时间。"};

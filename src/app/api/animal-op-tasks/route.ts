@@ -39,9 +39,11 @@ const EXPERIMENT_DISPATCH_TYPES = new Set([
 ]);
 
 function kindFromOpType(opType: string): ExperimentKind {
-  if (opType === "signal_collection" || opType === "ephys") return "ephys";
+  if (opType === "signal_collection") return "signal_collection";
+  if (opType === "ephys") return "ephys";
   if (opType === "behavior") return "behavior";
-  if (opType === "surgery") return "other";
+  if (opType === "surgery") return "surgery";
+  if (opType === "perfusion") return "perfusion";
   return "other";
 }
 
@@ -52,7 +54,7 @@ const OP_TYPE_TITLE: Record<string, string> = {
   stop_water_deprivation: "停止禁水",
   signal_collection: "数据采集",
   ephys: "光标记", behavior: "行为学",
-  euthanasia: "安乐死",
+  euthanasia: "处死",
   perfusion: "灌流",
   surgery: "手术",
   other: "其他实验",
@@ -128,16 +130,16 @@ export async function POST(req: NextRequest) {
   const urgency = urgencyFromFlags(necessary, urgent);
   const now = new Date().toISOString();
 
-  // 学生派发：跳过已锁定小鼠；若全部锁定则拒绝
+  // 实验任务必须保证所有所选小鼠都创建成功，不能静默丢掉笼内一部分小鼠。
   const unlockedIds = animalIds.filter((id: string) => {
     const a = findAnimal(store, id);
     if (!a) return false;
     return !assertCanCreateOperation(a, store);
   });
-  if (EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw) && unlockedIds.length === 0) {
+  if (EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw) && unlockedIds.length !== animalIds.length) {
     return jsonError("animal_locked", 409);
   }
-  const targetIds = EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw) ? unlockedIds : animalIds;
+  const targetIds = animalIds;
 
   const task: AnimalOpTask = {
     id: uid("aot"),

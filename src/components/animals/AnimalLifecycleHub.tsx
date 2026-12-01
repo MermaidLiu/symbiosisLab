@@ -52,10 +52,22 @@ const OP_STATUS: Record<string, string> = {
   force_closed: "主管强制关闭",
 };
 
+// 兼容历史记录：旧数据中写入了英文动作，新记录由接口直接写入完整中文说明。
+function readableTraceDetails(details: string) {
+  return details
+    .replace(/^edit:\s*/i, "编辑：")
+    .replace(/^transfer:\s*/i, "转移笼位：")
+    .replace(/^enroll:\s*/i, "录入小鼠：")
+    .replace(/^exit:\s*/i, "退出笼位：");
+}
+
 const KIND_LABEL: Record<ExperimentKind, string> = {
+  signal_collection: "信号采集",
   ephys: "光标记",
   behavior: "行为学",
   optotagging: "Optotagging",
+  surgery: "手术",
+  perfusion: "灌流取材",
   imaging: "成像",
   other: "其他",
 };
@@ -817,7 +829,7 @@ export function AnimalLifecycleHub() {
                       <span className="text-lab-muted">
                         {t.timestamp.slice(0, 19).replace("T", " ")}
                       </span>
-                      · {t.userName} · {t.details}
+                      · {t.userName} · {readableTraceDetails(t.details)}
                     </li>
                   ))}
                 </ul>

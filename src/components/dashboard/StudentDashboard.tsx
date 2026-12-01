@@ -92,7 +92,11 @@ export function StudentDashboard() {
     })();
   }, []);
 
-  useEffect(() => { void api.animalOpTasks({createdByMe:true}).then(({tasks})=>setActiveAnimalTasks(tasks.filter(t=>t.status==="scheduled" && ["fasting","water_deprivation"].includes(t.opType)))).catch(()=>setActiveAnimalTasks([])); }, []);
+  useEffect(() => {
+    // 禁食/禁水的提醒以小鼠当前状态为准：技术员完成“开始禁食/禁水”后，任务会完成，
+    // 但状态应持续到明确派发“停止禁食/禁水”为止。
+    void api.animalOpTasks({createdByMe:true}).then(({tasks})=>setActiveAnimalTasks(tasks)).catch(()=>setActiveAnimalTasks([]));
+  }, []);
 
   const myBookings = useMemo(
     () => bookings.filter((b) => b.userId === user?.id),
@@ -161,6 +165,17 @@ export function StudentDashboard() {
     () => managed.filter((x) => x.claimantUserId === user?.id),
     [managed, user?.id]
   );
+
+  const ongoingRestrictionTasks = useMemo(() => managed
+    .filter((animal) => animal.claimantUserId === user?.id)
+    .flatMap((animal) => ([
+      ...(animal.fastingStartedAt ? ["fasting" as const] : []),
+      ...(animal.waterDeprivationStartedAt ? ["water_deprivation" as const] : []),
+    ].map((activeType) => ({
+      animal,
+      activeType,
+      source: activeAnimalTasks.find((task) => task.animalIds.includes(animal.id) && task.opType === activeType),
+    })))), [managed, user?.id, activeAnimalTasks]);
 
   const filteredAnimals = useMemo(() => {
     let rows = [...myAnimals];
@@ -276,9 +291,10 @@ export function StudentDashboard() {
               ))}
             </div>
 
-            {activeAnimalTasks.length ? <GlassPanel>
+            {ongoingRestrictionTasks.length ? <GlassPanel>
               <div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-semibold text-thu">正在进行中的任务</h3><Link href="/animals/lifecycle" className="text-xs text-thu hover:underline">查看全部</Link></div>
-              <div className="space-y-2">{activeAnimalTasks.map(task=><Link key={task.id} href={`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0]||"")}&taskId=${encodeURIComponent(task.id)}`} className="block rounded-lg bg-violet-50 px-3 py-2 text-sm text-lab-text"><b>{task.opType==="fasting"?"禁食":"禁水"}</b> · {task.animalIds.join("、")} <span className="ml-2 text-xs text-lab-muted">负责人：{task.assigneeName}</span></Link>)}</div>
+              <p className="mb-2 text-xs text-lab-muted">任务完成后仍会保留，直到“停止禁食/停止禁水”任务完成。</p>
+              <div className="space-y-2">{ongoingRestrictionTasks.map(({animal,activeType,source})=><Link key={`${animal.id}-${activeType}`} href={`/animals/lifecycle?animalId=${encodeURIComponent(animal.id)}${source ? `&taskId=${encodeURIComponent(source.id)}` : ""}`} className="block rounded-lg bg-violet-50 px-3 py-2 text-sm text-lab-text"><b>{activeType==="fasting"?"正在禁食":"正在禁水"}</b> · {animal.displayName || animal.id} <span className="ml-2 text-xs text-lab-muted">负责人：{source?.assigneeName || "—"}</span></Link>)}</div>
             </GlassPanel> : null}
 
             {/* Collapsible: instruments I manage */}

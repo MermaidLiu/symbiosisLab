@@ -7,16 +7,22 @@ export type ExperimentOperationStatus =
 
 /** 实验类型 */
 export type ExperimentKind =
+  | "signal_collection"
   | "ephys"
   | "behavior"
   | "optotagging"
+  | "surgery"
+  | "perfusion"
   | "imaging"
   | "other";
 
 export const EXPERIMENT_KINDS: ExperimentKind[] = [
+  "signal_collection",
   "ephys",
   "behavior",
   "optotagging",
+  "surgery",
+  "perfusion",
   "imaging",
   "other",
 ];

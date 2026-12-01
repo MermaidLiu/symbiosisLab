@@ -12,7 +12,7 @@ import { AssignAnimalOpModal } from "./AssignAnimalOpModal";
 import { FluentModal } from "@/components/fluent/FluentModal";
 import { StrainField } from "./StrainField";
 
-const errors: Record<string,string> = {invalid_body:"请填写编号、二维码、日期和品系", invalid_cage:"请选择有效笼位", id_or_qr_exists:"编号或二维码已被使用", invalid_owner:"请选择所属人", entry_type_other_required:"请填写其他类型",cage_full:"目标笼位已满",adult_cage_full:"成年鼠每笼最多5只",litter_cage_full:"育幼笼最多6只幼鼠和1只鼠妈",litter_cage_only:"育幼笼仅允许幼鼠和哺乳鼠妈，请选择其他笼位",headpiece_single_cage:"带头件信号鼠必须单笼单只", animal_locked:"实验未闭环，暂不能退出或转移", forbidden:"无操作权限", surgery_location_and_photo_required:"请填写手术位置并上传照片"};
+const errors: Record<string,string> = {invalid_body:"请填写编号、二维码、日期和品系", invalid_cage:"请选择有效笼位", id_or_qr_exists:"编号或二维码已被使用", invalid_owner:"请选择所属人", entry_type_other_required:"请填写其他类型",reason_required:"请选择或填写原因",cage_full:"目标笼位已满",adult_cage_full:"成年鼠每笼最多5只",litter_cage_full:"育幼笼最多6只幼鼠和1只鼠妈",litter_cage_only:"育幼笼仅允许幼鼠和哺乳鼠妈，请选择其他笼位",headpiece_single_cage:"带头件信号鼠必须单笼单只", animal_locked:"实验未闭环，暂不能退出或转移", forbidden:"无操作权限", surgery_location_and_photo_required:"请填写手术位置并上传照片"};
 export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;searchQuery?:string}={}) {
   const {user} = useAuth();
   const manager = !!user && canManageAnimals(user.roles);
@@ -44,6 +44,7 @@ export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;sea
   const [entryTypeOther,setEntryTypeOther]=useState("");
   const [housingType,setHousingType]=useState<HousingType>("adult_blank");
   const [ageWeeks,setAgeWeeks]=useState("6");
+  const [quantity,setQuantity]=useState("1");
   const [ageUnit,setAgeUnit]=useState("weeks");
   const [strain,setStrain] = useState("");
   const [owner,setOwner] = useState("");
@@ -51,9 +52,14 @@ export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;sea
   const [location,setLocation] = useState("");
   const [cellEdit,setCellEdit]=useState<{id:string;field:string;label:string;value:string}|null>(null);
   const [photos,setPhotos] = useState<string[]>([]);
+  const [transferReason,setTransferReason] = useState("笼位整理");
+  const [transferReasonOther,setTransferReasonOther] = useState("");
+  const [exitReason,setExitReason] = useState("处死");
+  const [exitReasonOther,setExitReasonOther] = useState("");
+  const [activeTasks,setActiveTasks] = useState<{id:string;animalIds:string[];opType:string}[]>([]);
   async function load() {
     const r=await fetch("/api/cage-workflow"); const d=await r.json(); if(!r.ok) throw Error(d.error);
-    setLayout(d.layout);setPendingExitIds(d.pendingExitAnimalIds||[]);
+    setLayout(d.layout);setPendingExitIds(d.pendingExitAnimalIds||[]);setActiveTasks(d.activeTasks||[]);
     setAnimals(d.animals);setCages(d.cages);setOwners(d.owners);
     setSelected(prev=>prev.filter(id=>d.animals.some((a:ManagedAnimal)=>a.id===id&&!a.exitedAt&&!a.deathAt&&a.status!=="deceased")));
     setCurrent(prev=>prev ? d.animals.find((a:ManagedAnimal)=>a.id===prev.id) || null : null);
@@ -67,12 +73,22 @@ export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;sea
     if(!files?.length)return;setBusy(true);setError("");
     try {const next=[...photos];for(const file of Array.from(files)){const f=new FormData();f.append("file",file);const r=await fetch("/api/experiment-uploads",{method:"POST",body:f});const d=await r.json();if(!r.ok)throw Error(d.error);next.push(d.url);}setPhotos(next);}catch(e){setError(e instanceof Error?e.message:"图片上传失败");}finally{setBusy(false);}
   }
+  async function forceTerminateCurrent(){
+    if(!current)return;
+    const tasks=activeTasks.filter(task=>task.animalIds.includes(current.id));
+    if(!tasks.length){setError("该小鼠没有可强制终止的进行中任务");return;}
+    if(!window.confirm("确认强制终止未闭环任务并恢复小鼠状态？"))return;
+    setBusy(true);setError("");
+    try{for(const task of tasks){const r=await fetch("/api/animal-op-tasks",{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"force_terminate",id:task.id,reason:"笼位管理中强制终止未闭环任务"})});const d=await r.json();if(!r.ok)throw Error(d.error||"强制处理失败");}await load();onUpdated?.();}
+    catch(e){setError(e instanceof Error?e.message:"强制处理失败");}finally{setBusy(false);}
+  }
   const active=animals.filter(a=>!a.exitedAt&&!a.deathAt&&a.status!=="deceased");
   const numbers=layout.flatMap(r=>r.rows.flatMap(row=>row.cells.map(c=>c.number)));
   function at(number:string) {const position=layout.flatMap(r=>r.rows.flatMap(row=>row.cells)).find(c=>c.number===number);const cage=cages.find(c=>c.id===position?.cageId);return active.filter(a=>a.cageId===cage?.id && !!cage || a.cageLocation===number);}
   function tone(mice:ManagedAnimal[]){
     if(!mice.length)return "empty";
     if(mice.some(a=>a.lifecycleStatus==="euthanasia" || pendingExitIds.includes(a.id)))return "exiting";
+    if(mice.some(a=>a.purpose==="immunity"||a.entryType==="immune_surgery"))return "immunity";
     if(mice.some(a=>a.purpose==="signal_processing"))return "signal";
     if(mice.every(a=>!a.purpose||a.purpose==="blank"))return "blank";
     return "other";
@@ -83,17 +99,18 @@ export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;sea
     e.preventDefault();e.stopPropagation();const animalId=dragSource.current;
     endDrag();if(!animalId||busy||transferPending.current||at(number).some(a=>a.id===animalId))return;
     transferPending.current=true;setMoveMessage("");
-    try{if(await save({action:"transfer",id:animalId,cageNumber:number})){setCageNumber(number);setVisibleRack(layout.find(r=>r.rows.some(row=>row.cells.some(c=>c.number===number)))?.rack||"");setMoveMessage(animalId+" 已转移至 "+number);}}
+    try{if(await save({action:"transfer",id:animalId,cageNumber:number,reason:"笼位整理"})){setCageNumber(number);setVisibleRack(layout.find(r=>r.rows.some(row=>row.cells.some(c=>c.number===number)))?.rack||"");setMoveMessage(animalId+" 已转移至 "+number);}}
     finally{transferPending.current=false;}
   }
-  const entryForm=(<form className={styles.entry} onSubmit={async e=>{e.preventDefault();if(await save({action:"enroll",entryType,entryTypeOther,housingType,ageWeeks:ageUnit==="days"?Number(ageWeeks)/7:Number(ageWeeks),ageDays:ageUnit==="days"?Number(ageWeeks):undefined,id,qrCode,cageNumber,entryDate,note:entryNote,strain,ownerUserId:owner||user?.id})){setId("");setQrCode("");setEntryNote("");setEntryOpen(false);}}}>
+  const entryForm=(<form className={styles.entry} onSubmit={async e=>{e.preventDefault();if(await save({action:"enroll",entryType,entryTypeOther,housingType,ageWeeks:ageUnit==="days"?Number(ageWeeks)/7:Number(ageWeeks),ageDays:ageUnit==="days"?Number(ageWeeks):undefined,quantity:Number(quantity),id,qrCode,cageNumber,entryDate,note:entryNote,strain,ownerUserId:owner||user?.id})){setId("");setQrCode("");setEntryNote("");setQuantity("1");setEntryOpen(false);}}}>
       <h3 className="font-semibold sm:col-span-2">录入小鼠 · {cageNumber}</h3>
       <div className="flex items-center gap-4 rounded-xl bg-purple-50 p-3 sm:col-span-2"><img src="/miniprogram-qrcode.png" alt="微信扫码进入小程序" width={100} height={100} className="h-[100px] w-[100px] rounded-lg bg-white object-contain" /><div><strong>微信扫码进入小程序</strong><p className="mt-1 text-xs text-slate-500">进入小程序后扫描小鼠二维码，或输入二维码下方编号完成录入。</p></div></div>
-      <label>小鼠二维码下方编号<input required className="block w-full rounded border p-2" value={qrCode} onChange={e=>setQrCode(e.target.value)} placeholder="输入小鼠二维码下方编号，或粘贴扫码结果" /></label>
-      <label>小鼠名<input required className="block w-full rounded border p-2" value={id} onChange={e=>setId(e.target.value)} placeholder="例如 TJ001" /></label>
+      <label>小鼠二维码下方编号<input required={entryType!=="blank"} className="block w-full rounded border p-2" value={qrCode} onChange={e=>setQrCode(e.target.value)} placeholder={entryType==="blank"?"空白鼠可暂不填写，操作时再绑定":"输入小鼠二维码下方编号，或粘贴扫码结果"} /></label>
+      <label>小鼠名<input required className="block w-full rounded border p-2" value={id} onChange={e=>setId(e.target.value)} placeholder={entryType==="blank"?"例如 空白":"例如 TJ001"} /></label>
       <label>进入日期<input required type="date" className="block w-full rounded border p-2" value={entryDate} onChange={e=>setEntryDate(e.target.value)}/></label>
       <label>所属人<select className="block w-full rounded border p-2" value={manager?owner||user?.id:user?.id} disabled={!manager} onChange={e=>setOwner(e.target.value)}>{owners.map(o=><option key={o.id} value={o.id}>{o.name} · {o.email}</option>)}</select></label>
       <label>进入类型<select className="block rounded border p-2" value={entryType} onChange={e=>setEntryType(e.target.value)}>{ENTRY_TYPES.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>{entryType==="other"&&<label>其他类型<input required className="block rounded border p-2" value={entryTypeOther} onChange={e=>setEntryTypeOther(e.target.value)} placeholder="请填写具体类型"/></label>}<label>同笼饲养情况<select value={housingType} onChange={e=>setHousingType(e.target.value as HousingType)}>{HOUSING_TYPES.map(type=><option key={type} value={type}>{HOUSING_LABELS[type]}</option>)}</select></label>
+      <label>本次进入数量<input required className="block w-full rounded border p-2" type="number" min="1" max={housingType==="signal_headpiece"?1:housingType==="pup"||housingType==="dam"?7:5} value={quantity} onChange={e=>setQuantity(e.target.value)} /></label>
       <label>年龄（可自行输入）<div className="flex gap-2"><input required className="min-w-0 flex-1 rounded border p-2" type="number" min="0" max={ageUnit==="days"?1400:200} step={ageUnit==="days"?1:0.5} placeholder="输入年龄" value={ageWeeks} onChange={e=>setAgeWeeks(e.target.value)}/><select aria-label="年龄单位" className="rounded border p-2" value={ageUnit} onChange={e=>{setAgeUnit(e.target.value);setAgeWeeks("");}}><option value="weeks">周龄</option><option value="days">天龄</option></select></div></label>
       <StrainField value={strain} onChange={setStrain}/>
       <label>备注<input className="block w-full rounded border p-2" value={entryNote} onChange={e=>setEntryNote(e.target.value)}/></label>
@@ -111,12 +128,13 @@ export function CageWorkflow({onUpdated,searchQuery=""}:{onUpdated?:()=>void;sea
 
     {current&&<div className={styles.detail}><h3 className="font-bold">{current.id} · {current.cageLocation}</h3><p>进入日期：{current.cageEntryAt?.slice(0,10)||"未记录"} · 所属人：{current.claimantName} · 品系：{current.strain}</p>
       <label>术后备注（所属学生可编辑）<textarea className="block w-full rounded border p-2" value={note} onChange={e=>setNote(e.target.value)}/></label><button disabled={busy} onClick={()=>void save({action:"notes",id:current.id,note})}>保存备注</button>
-      <div><label>目标笼位<select className="rounded border p-2" value={cageNumber} onChange={e=>setCageNumber(e.target.value)}>{numbers.map(n=><option key={n}>{n}</option>)}</select></label><button disabled={busy||!!current.exitedAt} className="m-2 rounded border p-2" onClick={()=>void save({action:"transfer",id:current.id,cageNumber})}>转移并通知</button><button disabled={busy||!!current.exitedAt} className="rounded border p-2 text-red-700" onClick={()=>{if(window.confirm(`确认 ${current.id} 退出笼位？历史记录将保留。`))void save({action:"exit",id:current.id});}}>退出并通知</button></div>
+      <div className="mt-3 flex flex-wrap items-end gap-2 rounded-lg bg-slate-50 p-3"><label>目标笼位<select className="ml-2 rounded border p-2" value={cageNumber} onChange={e=>setCageNumber(e.target.value)}>{numbers.map(n=><option key={n}>{n}</option>)}</select></label><label>转移原因<select className="ml-2 rounded border p-2" value={transferReason} onChange={e=>setTransferReason(e.target.value)}><option>笼位整理</option><option>手术进入</option><option>其他（自定义）</option></select></label>{transferReason==="其他（自定义）"&&<input className="rounded border p-2" value={transferReasonOther} onChange={e=>setTransferReasonOther(e.target.value)} placeholder="填写转移原因"/>}<button disabled={busy||!!current.exitedAt} className="rounded border p-2" onClick={()=>void save({action:"transfer",id:current.id,cageNumber,reason:transferReason==="其他（自定义）"?transferReasonOther:transferReason})}>转移并通知</button></div>
+      <div className="mt-2 flex flex-wrap items-end gap-2 rounded-lg bg-red-50 p-3"><label>退出原因<select className="ml-2 rounded border p-2" value={exitReason} onChange={e=>setExitReason(e.target.value)}><option>处死</option><option>意外死亡</option><option>外带</option><option>其他（自定义）</option></select></label>{exitReason==="其他（自定义）"&&<input className="rounded border p-2" value={exitReasonOther} onChange={e=>setExitReasonOther(e.target.value)} placeholder="填写退出原因"/>}<button disabled={busy||!!current.exitedAt} className="rounded border p-2 text-red-700" onClick={()=>{if(window.confirm(`确认 ${current.id} 退出笼位？历史记录将保留。`))void save({action:"exit",id:current.id,reason:exitReason==="其他（自定义）"?exitReasonOther:exitReason});}}>退出并通知</button>{activeTasks.some(task=>task.animalIds.includes(current.id))&&<button disabled={busy} className="rounded border border-amber-500 p-2 text-amber-800" onClick={()=>void forceTerminateCurrent()}>强制终止未闭环任务</button>}</div>
       <label>手术位置<input className="block w-full rounded border p-2" value={location} onChange={e=>setLocation(e.target.value)} placeholder="位置、侧别或坐标"/></label><label>手术照片<input type="file" accept="image/*" multiple capture="environment" disabled={busy} onChange={e=>void upload(e.target.files)}/></label><div className="flex flex-wrap gap-2">{photos.map(url=><div key={url}>{/* eslint-disable-next-line @next/next/no-img-element */}<PhotoPreview src={url} alt="手术照片" className="h-24 w-24 object-cover"/><button onClick={()=>setPhotos(p=>p.filter(x=>x!==url))}>移除</button></div>)}</div><button disabled={busy||!location.trim()||!photos.length} className="rounded bg-purple-800 p-2 text-white" onClick={()=>void save({action:"surgery",id:current.id,location,imageUrls:photos})}>保存手术位置与照片</button>
     </div>}
     <FluentModal open={!!openCage} title={`${openCage} · 笼内小鼠`} size="xl" onClose={()=>setOpenCage(null)}>
       <div className="mb-4 flex flex-wrap items-center gap-3"><button className="rounded-lg bg-purple-800 px-4 py-2 text-white disabled:opacity-40" disabled={!selected.some(id=>at(openCage||"").some(a=>a.id===id))} onClick={()=>{setSelected(selected.filter(id=>at(openCage||"").some(a=>a.id===id)));setAssign(true);}}>处理 / 派发</button><button className="rounded-lg border border-purple-200 px-4 py-2 text-purple-800" onClick={()=>{setCageNumber(openCage||"1A1");setEntryOpen(true);}}>新增小鼠</button><button className="rounded-lg border p-2" onClick={()=>setSelected(at(openCage||"").map(a=>a.id))}>全选本笼</button></div>
-      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th>选择</th><th>小鼠 ID（二维码编号）</th><th>小鼠名</th><th>所属人</th><th>品系</th><th>进入日期</th><th>备注</th></tr></thead><tbody>{at(openCage||"").map(a=><tr key={a.id} className="border-b"><td className="py-3"><input type="checkbox" checked={selected.includes(a.id)} onChange={e=>setSelected(p=>e.target.checked?[...new Set([...p,a.id])]:p.filter(id=>id!==a.id))}/></td>{[{field:"qrCode",label:"小鼠 ID（二维码编号）",value:a.qrCode||""},{field:"displayName",label:"小鼠名",value:a.displayName||a.id},{field:"ownerUserId",label:"所属人",value:a.claimantUserId||""},{field:"strain",label:"品系",value:a.strain},{field:"cageEntryAt",label:"进入日期",value:a.cageEntryAt?.slice(0,10)||""},{field:"cageLabelNote",label:"备注",value:a.cageLabelNote||""}].map(cell=><td key={cell.field} className="cursor-text py-3" title="双击修改" onDoubleClick={()=>{if(manager||a.claimantUserId===user?.id)setCellEdit({id:a.id,...cell});}}>{cell.field==="ownerUserId"?a.claimantName||"未分配":cell.value||"—"}</td>)} </tr>)}</tbody></table>{!at(openCage||"").length&&<p className="p-8 text-center text-slate-400">当前笼位暂无小鼠</p>}</div>
+      <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left"><th>选择</th><th>小鼠 ID（二维码编号）</th><th>小鼠名</th><th>进入类型</th><th>所属人</th><th>品系</th><th>进入日期</th><th>备注</th></tr></thead><tbody>{at(openCage||"").map(a=><tr key={a.id} className="border-b"><td className="py-3"><input type="checkbox" checked={selected.includes(a.id)} onChange={e=>setSelected(p=>e.target.checked?[...new Set([...p,a.id])]:p.filter(id=>id!==a.id))}/></td>{[{field:"qrCode",label:"小鼠 ID（二维码编号）",value:a.qrCode||"待操作时绑定"},{field:"displayName",label:"小鼠名",value:a.displayName||a.id},{field:"entryType",label:"进入类型",value:ENTRY_TYPES.find(type=>type.value===a.entryType)?.label||a.entryTypeOther||"—"},{field:"ownerUserId",label:"所属人",value:a.claimantUserId||""},{field:"strain",label:"品系",value:a.strain},{field:"cageEntryAt",label:"进入日期",value:a.cageEntryAt?.slice(0,10)||""},{field:"cageLabelNote",label:"备注",value:a.cageLabelNote||""}].map(cell=><td key={cell.field} className="cursor-text py-3" title={cell.field==="entryType"?"进入类型不可直接修改":"双击修改"} onDoubleClick={()=>{if(cell.field!=="entryType"&&(manager||a.claimantUserId===user?.id))setCellEdit({id:a.id,...cell});}}>{cell.field==="ownerUserId"?a.claimantName||"未分配":cell.value||"—"}</td>)} </tr>)}</tbody></table>{!at(openCage||"").length&&<p className="p-8 text-center text-slate-400">当前笼位暂无小鼠</p>}</div>
     </FluentModal>
     <FluentModal open={entryOpen} title={`新增小鼠 · ${cageNumber}`} size="lg" onClose={()=>setEntryOpen(false)} footer={<button className="rounded-lg border px-4 py-2" onClick={()=>setEntryOpen(false)}>取消</button>}>{error&&<p role="alert" className={styles.error}>{error}</p>}{entryOpen&&entryForm}</FluentModal>
     <FluentModal open={!!cellEdit} title={"修改"+(cellEdit?.label||"")} onClose={()=>setCellEdit(null)} footer={<div className="mt-4 flex justify-end gap-2"><button className="rounded border px-4 py-2" onClick={()=>setCellEdit(null)}>取消</button><button disabled={busy} className="rounded bg-purple-800 px-4 py-2 text-white" onClick={async()=>{if(cellEdit&&await save({action:"edit",...cellEdit}))setCellEdit(null);}}>保存</button></div>}>{error&&<p role="alert" className={styles.error}>{error}</p>}{cellEdit?.field==="ownerUserId"?<select className="w-full rounded border p-2" disabled={!manager} value={cellEdit.value} onChange={e=>setCellEdit({...cellEdit,value:e.target.value})}><option value="">请选择所属人</option>{owners.map(o=><option key={o.id} value={o.id}>{o.name} · {o.email}</option>)}</select>:<input autoFocus className="w-full rounded border p-2" type={cellEdit?.field==="cageEntryAt"?"date":"text"} value={cellEdit?.value||""} onChange={e=>setCellEdit(prev=>prev?{...prev,value:e.target.value}:null)}/>}</FluentModal>

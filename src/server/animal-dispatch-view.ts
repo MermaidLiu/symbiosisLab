@@ -10,7 +10,7 @@ const OP_TYPE_LABEL: Record<string, string> = {
   stop_water_deprivation: "停止禁水",
   signal_collection: "数据采集",
   ephys: "光标记",
-  euthanasia: "安乐死",
+  euthanasia: "处死",
   perfusion: "灌流",
   surgery: "手术",
   other: "其他实验",
@@ -38,9 +38,10 @@ export function withDispatchListFields(
   const task = activeScheduledTaskForAnimal(store, animal.id);
   const experimentActive = isExperimentActiveForAnimal(store, animal.id);
 
-  const assigneeName = experimentActive
-    ? op?.technicianName || animal.technicianName || task?.assigneeName || undefined
-    : undefined;
+  // 禁食、禁水、处死等并不一定会创建实验闭环；列表仍应展示正在派发的任务。
+  const assigneeName = task?.assigneeName || (experimentActive
+    ? op?.technicianName || animal.technicianName || undefined
+    : undefined);
 
   let progress = "";
   if (op?.status === "open") {
@@ -48,9 +49,9 @@ export function withDispatchListFields(
     progress = `待技术员处理（${opLabel}）`;
   } else if (op?.status === "tech_submitted") {
     progress = "待学生 NAS 闭环";
-  } else if (task && experimentActive) {
+  } else if (task) {
     const opLabel = OP_TYPE_LABEL[task.opType] || task.opType;
-    progress = `已派发·待执行（${opLabel}）`;
+    progress = `待技术员处理（${opLabel}）`;
   } else if (experimentActive) {
     progress = "实验中";
   }

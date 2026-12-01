@@ -12,12 +12,16 @@ import { FluentInput, FluentSelect } from "@/components/fluent/FluentField";
 import { useAuth } from "@/context/AuthContext";
 import { canReceiveAnimalOps } from "@/lib/roles";
 import { EXPERIMENT_KINDS, ExperimentKind, ExperimentOperation } from "@/types/animal-lifecycle";
+import { AnimalOpTask } from "@/types/animal-ops";
 import { ManagedAnimal } from "@/types/animal-management";
 
 const KIND_LABEL: Record<ExperimentKind, string> = {
+  signal_collection: "信号采集",
   ephys: "光标记",
   behavior: "行为学",
   optotagging: "Optotagging",
+  surgery: "手术",
+  perfusion: "灌流取材",
   imaging: "成像",
   other: "其他",
 };
@@ -42,6 +46,7 @@ export function TechTaskHandle() {
 
   const [animal, setAnimal] = useState<ManagedAnimal | null>(null);
   const [operation, setOperation] = useState<ExperimentOperation | null>(null);
+  const [task, setTask] = useState<AnimalOpTask | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [verified, setVerified] = useState(false);
@@ -73,6 +78,7 @@ export function TechTaskHandle() {
       const data = await res.json();
       setAnimal(data.animal);
       const ops = (data.operations || []) as ExperimentOperation[];
+      const tasks = (data.tasks || []) as AnimalOpTask[];
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
         ops.find((o) => o.status === "open") ||
@@ -80,6 +86,7 @@ export function TechTaskHandle() {
         ops[0] ||
         null;
       setOperation(op);
+      setTask(tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled") || null);
       if (op) {
         setExpKind(op.kind);
         setExpTitle(op.title || KIND_LABEL[op.kind]);
@@ -99,6 +106,14 @@ export function TechTaskHandle() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // 每个任务都必须从空白表单开始，避免上一个任务的照片或选项被继承。
+  useEffect(() => {
+    setPhotoUrls([]);
+    setAssistantNames("");
+    setResultNote("");
+    setDataTransferred(null);
+  }, [operation?.id, animalId]);
 
   function codesMatch(scanned: string, target: ManagedAnimal | null, expectedId: string): boolean {
     const s = scanned.trim().toUpperCase();
@@ -286,6 +301,7 @@ export function TechTaskHandle() {
   }
 
   const done = operation?.status === "tech_submitted" || operation?.status === "closed";
+  const publishedAt = task?.createdAt || operation?.createdAt;
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -331,6 +347,7 @@ export function TechTaskHandle() {
               ) : (
                 <p className="text-sm text-amber-800">暂无进行中 Operation；核验通过后可在本页创建并提交。</p>
               )}
+              <p className="text-xs text-lab-muted">任务发布时间：{publishedAt ? new Date(publishedAt).toLocaleString("zh-CN") : "—"}</p>
             </div>
             <div className="shrink-0 rounded-2xl bg-white/90 p-3 text-center shadow-sm ring-1 ring-black/5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -442,12 +459,7 @@ export function TechTaskHandle() {
                 {photoUrls.length > 0 ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     {photoUrls.map((url) => (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <PhotoPreview key={url}
-                        src={url}
-                        alt=""
-                        className="h-20 w-20 rounded-lg object-cover ring-1 ring-black/10"
-                      />
+                      <div key={url} className="relative"><PhotoPreview src={url} alt="" className="h-20 w-20 rounded-lg object-cover ring-1 ring-black/10"/><button type="button" className="mt-1 block text-xs text-rose-700" disabled={busy || uploading} onClick={() => setPhotoUrls((items) => items.filter((item) => item !== url))}>删除照片</button></div>
                     ))}
                   </div>
                 ) : null}

@@ -216,9 +216,12 @@ export const OPERATION_STATUS_LABELS: Record<ExperimentOperationStatus, string> 
 };
 
 export const EXPERIMENT_KIND_LABELS: Record<ExperimentKind, string> = {
-  ephys: "电生理",
+  signal_collection: "信号采集",
+  ephys: "光标记",
   behavior: "行为学",
   optotagging: "Optotagging",
+  surgery: "手术",
+  perfusion: "灌流取材",
   imaging: "成像",
   other: "其他",
 };

@@ -31,8 +31,11 @@ function isKind(v: unknown): v is ExperimentKind {
 }
 
 function mapOpTypeToKind(opType: string): ExperimentKind {
-  if (opType === "signal_collection") return "ephys";
-  if (opType === "surgery") return "other";
+  if (opType === "signal_collection") return "signal_collection";
+  if (opType === "ephys") return "ephys";
+  if (opType === "behavior") return "behavior";
+  if (opType === "surgery") return "surgery";
+  if (opType === "perfusion") return "perfusion";
   return "other";
 }
 
