@@ -117,7 +117,7 @@ export function jsonError(error: string, status = 400, extra?: Record<string, un
 async function issueSession(user: User) {
   const session = createSessionToken(user.id);
   await mutateStore((s) => {
-    s.sessions = [session, ...s.sessions.filter((x) => x.userId !== user.id)].slice(0, 200);
+    s.sessions = [session, ...s.sessions.filter((x) => new Date(x.expiresAt).getTime() > Date.now())];
     s.logs.unshift({
       id: uid("log"),
       userId: user.id,

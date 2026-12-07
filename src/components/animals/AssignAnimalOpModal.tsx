@@ -33,6 +33,7 @@ interface AssignAnimalOpModalProps {
   animalIds: string[];
   onClose: () => void;
   onCreated: () => void;
+  postMortem?: boolean;
 }
 
 export function AssignAnimalOpModal({
@@ -40,6 +41,7 @@ export function AssignAnimalOpModal({
   animalIds,
   onClose,
   onCreated,
+  postMortem = false,
 }: AssignAnimalOpModalProps) {
   const { t } = useLocale();
   const o = t.animalMgmt.animalOps;
@@ -49,6 +51,7 @@ export function AssignAnimalOpModal({
   const [steps, setSteps] = useState<{ opType: AnimalOpType; assigneeUserId: string }[]>([]);
   const [assistantNames,setAssistantNames] = useState("");
   const [note, setNote] = useState("");
+  const [nasDataPath, setNasDataPath] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
   const [necessary, setNecessary] = useState(true);
   const [urgent, setUrgent] = useState(false);
@@ -57,12 +60,16 @@ export function AssignAnimalOpModal({
   const [endLocal, setEndLocal] = useState(() => toLocalInput(defaultHours().end));
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState("");
+  const [success, setSuccess] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setMsg("");
+    setSuccess(false);
+    setOpType(postMortem ? "sectioning" : "fasting");
     const {start,end}=defaultHours();setStartLocal(toLocalInput(start));setEndLocal(toLocalInput(end));
     setNote("");
+    setNasDataPath("");
     setSteps([]);
     (async () => {
       try {
@@ -130,6 +137,7 @@ export function AssignAnimalOpModal({
     if (!assigneeId || animalIds.length === 0) return;
     setSaving(true);
     setMsg("");
+    setSuccess(false);
     try {
       await api.createAnimalOpTask({
         animalIds,
@@ -137,6 +145,7 @@ export function AssignAnimalOpModal({
         assistantNames,
         opType,
         note,
+        nasDataPath: nasDataPath.trim(),
         assigneeUserId: assigneeId,
         necessary,
         urgent,
@@ -144,8 +153,8 @@ export function AssignAnimalOpModal({
         endTime: fromLocalInput(endLocal),
       });
       setMsg(`派发成功：已通知负责人（${animalIds.length} 只小鼠）`);
-      onCreated();
-      setTimeout(onClose, 900);
+      setSuccess(true);
+      setTimeout(() => { onCreated(); onClose(); }, 900);
     } catch (e) {
       const code=e instanceof Error?e.message:"";
       const messages:Record<string,string>={animal_locked:"小鼠已有未闭环实验，请先完成当前任务和学生确认。",invalid_assignee:"负责人账号尚未激活或无动物操作权限，请重新选择。",invalid_or_unauthorized_animals:"所选小鼠已退出、已处死，或不属于当前账号，请刷新后重选。",account_not_active:"当前账号尚未激活，请联系管理员。",invalid_duration:"结束时间须晚于开始时间。",euthanasia_must_be_last:"处死必须是最后一个步骤。",unauthorized:"登录已过期，请重新登录。",invalid_body:"请完整填写操作、负责人及时间。"};
@@ -162,11 +171,12 @@ export function AssignAnimalOpModal({
       size="lg"
       onClose={onClose}
       footer={
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {msg && <p role={success ? "status" : "alert"} className={success ? "mr-auto rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800" : "mr-auto rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700"}>{success ? msg : `派发失败：${msg}`}</p>}
           <FluentButton variant="outline" onClick={onClose}>
             {t.common.cancel}
           </FluentButton>
-          <FluentButton disabled={saving || !assigneeId || steps.some((s) => !s.assigneeUserId)} onClick={() => void submit()}>
+          <FluentButton disabled={saving || success || !assigneeId || steps.some((s) => !s.assigneeUserId)} onClick={() => void submit()}>
             {o.submit}
           </FluentButton>
         </div>
@@ -183,7 +193,7 @@ export function AssignAnimalOpModal({
             value={opType}
             onChange={(e) => setOpType(e.target.value as AnimalOpType)}
           >
-            {ANIMAL_OP_TYPES.map((k) => (
+            {(postMortem ? ANIMAL_OP_TYPES.filter(k=>k==="sectioning") : ANIMAL_OP_TYPES).map((k) => (
               <option key={k} value={k}>
                 {o.types[k]}
               </option>
@@ -202,7 +212,7 @@ export function AssignAnimalOpModal({
           </FluentSelect>
         </div>
       <div className="flex justify-end">
-        <FluentButton variant="outline" onClick={() => setSteps([...steps, { opType: "fasting", assigneeUserId: "" }])} aria-label="新增操作步骤"><AntIcon name="plus" className="h-4 w-4"/></FluentButton>
+        {!postMortem && <FluentButton variant="outline" onClick={() => setSteps([...steps, { opType: "fasting", assigneeUserId: "" }])} aria-label="新增操作步骤"><AntIcon name="plus" className="h-4 w-4"/></FluentButton>}
       </div>
       </div>
       {steps.map((step, index) => (
@@ -220,6 +230,7 @@ export function AssignAnimalOpModal({
         </div>
       ))}
       <label className="block text-sm">协助人（可选，主负责人操作流程）<input className="block w-full rounded border p-2" value={assistantNames} onChange={e=>setAssistantNames(e.target.value)} placeholder="可填写多名协助人" /></label>
+      <label className="mt-3 block text-sm">数据存储路径（需要上传数据时填写）<input className="block w-full rounded border p-2" value={nasDataPath} onChange={e=>setNasDataPath(e.target.value)} placeholder="请输入指定 NAS 文件夹路径" /></label>
       {steps.length > 0 && <p className="mt-2 text-xs text-lab-muted">按步骤顺序派发，前一步完成后自动通知下一位负责人。实验步骤在 NAS 闭环后完成交接。</p>}
       <div className="mt-3">
         <label className="mb-1 block text-xs text-lab-muted">{o.note}</label>
@@ -298,7 +309,6 @@ export function AssignAnimalOpModal({
         </div>
       )}
 
-      {msg && <p className="mt-2 text-xs text-thu">{msg}</p>}
     </FluentModal>
   );
 }

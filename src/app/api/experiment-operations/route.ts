@@ -250,6 +250,8 @@ export async function PATCH(req: NextRequest) {
         op.closedAt = now;
         if (op.dispatchOpType === "perfusion") {
           animal.exitedAt = now;
+          animal.fastingStartedAt = undefined;
+          animal.waterDeprivationStartedAt = undefined;
           animal.cageId = undefined;
           animal.cageLocation = "已退出";
         }
@@ -259,7 +261,7 @@ export async function PATCH(req: NextRequest) {
     } else if (action === "student_close") {
       if (op.studentUserId !== user.id && !canSuperviseAnimalFacility(user.roles)) return;
       if (op.status !== "tech_submitted") return;
-      const nas = String(body.nasDataPath ?? "").trim();
+      const nas = String(op.nasDataPath || body.nasDataPath || "").trim();
       if (op.requiresNas !== false && !nas) return;
       if (op.dataTransferred === true && typeof body.studentFileSeen !== "boolean") { fail = "file_confirmation_required"; return; }
       if (op.dataTransferred === true && body.studentFileSeen === false) {
@@ -345,10 +347,15 @@ export async function PATCH(req: NextRequest) {
   if (action === "tech_submit" && notifyStudentId) {
     await mutateStore((s) => {
       const isClosed = (updated as ExperimentOperation).status === "closed";
+      const completed = updated as ExperimentOperation;
+      const labels: Record<string,string> = {signal_collection:"信号采集",ephys:"光标记",behavior:"行为学",surgery:"手术",perfusion:"灌流",imaging:"成像",optotagging:"光标记",other:"其他操作"};
+      const operationName = labels[completed.dispatchOpType || ""] || labels[completed.kind] || completed.title || "实验操作";
+      const animalName = s.managedAnimals.find(a=>a.id===completed.animalId)?.displayName || completed.animalId;
+      const details = completed.resultNote ? `；结果说明：${completed.resultNote}` : "";
       pushNotificationToUsers(s, [notifyStudentId!], {
-        title: isClosed ? "操作已完成" : "实验已完成，请上传 NAS 路径",
+        title: isClosed ? `操作已完成：${operationName}` : `已完成${operationName}，请处理数据确认`,
         titleEn: isClosed ? "Operation completed" : "Experiment submitted — upload NAS path",
-        message: isClosed ? `小鼠 ${(updated as ExperimentOperation).animalId} 操作已完成，结果已同步，无需填写 NAS 路径。` : `小鼠 ${(updated as ExperimentOperation).animalId} 的技术员阶段已提交，请填写 NAS 路径，并反馈是否在文件夹看到传输文件后完成闭环。`,
+        message: isClosed ? `小鼠 ${animalName} 的「${operationName}」已完成${details}。结果已同步，无需填写 NAS 路径。` : `小鼠 ${animalName} 的「${operationName}」技术员阶段已完成${details}。请填写 NAS 路径，并反馈是否在文件夹看到传输文件后完成闭环。`,
         messageEn: isClosed ? `Operation completed for ${(updated as ExperimentOperation).animalId}.` : `Technician submitted results for ${(updated as ExperimentOperation).animalId}. Upload NAS path to close.`,
         link: `/animals/lifecycle?animalId=${(updated as ExperimentOperation).animalId}`,
         kind: "experiment_operation",

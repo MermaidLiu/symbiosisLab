@@ -737,6 +737,7 @@ const en = {
         euthanasia: "Euthanasia",
         perfusion: "Perfusion / harvest",
         surgery: "Surgery",
+        sectioning: "Tissue sectioning",
         other: "Other",
       },
     },

@@ -68,6 +68,7 @@ export async function GET(req: NextRequest) {
     canViewAllAnimalLifecycle(user.roles) ||
     animal.claimantUserId === user.id ||
     animal.technicianUserId === user.id ||
+    (store.animalOpTasks ?? []).some(t=>t.assigneeUserId===user.id && t.animalIds.includes(animal.id)) ||
     canManageAnimals(user.roles);
   if (!canView) return jsonError("forbidden", 403);
 
@@ -103,8 +104,10 @@ export async function POST(req: NextRequest) {
     if (!raw) return jsonError("invalid_body", 400);
     const code = raw.toUpperCase();
     const store = getStore();
+    const target = body.targetAnimalId ? findAnimal(store, String(body.targetAnimalId)) : undefined;
     const idMatch = code.match(/\b(M\d{12})\b/);
     let animal =
+      (target && [target.id, target.qrCode, target.cageId, target.cageLocation].some(value => value && value.toUpperCase() === code) && target) ||
       (idMatch && findAnimal(store, idMatch[1])) ||
       store.managedAnimals.find(
         (a) =>
@@ -119,6 +122,7 @@ export async function POST(req: NextRequest) {
       canViewAllAnimalLifecycle(user.roles) ||
       animal.claimantUserId === user.id ||
       animal.technicianUserId === user.id ||
+      (store.animalOpTasks ?? []).some(t => t.status === "scheduled" && t.assigneeUserId === user.id && t.animalIds.includes(animal!.id)) ||
       canManageAnimals(user.roles);
     if (!canView) return jsonError("forbidden", 403);
     const operations = (store.experimentOperations ?? []).filter((op) => op.animalId === animal!.id);
@@ -362,6 +366,8 @@ export async function POST(req: NextRequest) {
       animal.recordingStatus = "dead";
       animal.status = "deceased";
       animal.exitedAt = deathAt;
+      animal.fastingStartedAt = undefined;
+      animal.waterDeprivationStartedAt = undefined;
       animal.cageId = undefined;
       animal.cageLocation = "已退出";
       for (const cage of s.cages) cage.occupied = s.managedAnimals.filter(a => a.cageId === cage.id && !a.deathAt && !a.exitedAt && a.status !== "deceased").length;

@@ -10,6 +10,7 @@ export const ANIMAL_OP_TYPES = [
   "euthanasia",
   "perfusion",
   "surgery",
+  "sectioning",
   "other",
 ] as const;
 
@@ -41,6 +42,7 @@ export const URGENCY_COLORS: Record<AnimalOpUrgency, string> = {
 };
 
 export interface AnimalOpTask {
+  forceRequest?: { reason: string; requestedBy: string; requestedByName: string; requestedAt: string; requiredUserIds: string[]; approvedUserIds: string[] };
   resultImageUrls?: string[];
   isWaiting?: boolean;
   waitingForName?: string;

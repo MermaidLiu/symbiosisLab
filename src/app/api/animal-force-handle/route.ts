@@ -31,6 +31,9 @@ export async function POST(req: NextRequest) {
   if (!note) return jsonError("note_required", 400);
 
   const store = getStore();
+  if (completeRelatedTasks && (store.animalOpTasks ?? []).some(task => task.status === "scheduled" && task.animalIds.some(id => animalIds.includes(id)))) {
+    return jsonError("owner_confirmation_required", 409);
+  }
   const missing = animalIds.filter((id) => !store.managedAnimals.some((a) => a.id === id));
   if (missing.length) return jsonError("animal_not_found", 404);
 

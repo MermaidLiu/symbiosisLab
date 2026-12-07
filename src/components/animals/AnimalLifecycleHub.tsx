@@ -2,6 +2,7 @@
 import type { AnimalOpTask } from "@/types/animal-ops";
 import { SurgeryRecord } from "./SurgeryRecord";
 import { PhotoPreview } from "./PhotoPreview";
+import { AssignAnimalOpModal } from "./AssignAnimalOpModal";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -206,6 +207,7 @@ export function AnimalLifecycleHub() {
   const [traces, setTraces] = useState<AnimalLifecycleTraceEvent[]>([]);
   const [scanId, setScanId] = useState(params.get("animalId") ?? "");
   const [selected, setSelected] = useState<ManagedAnimal | null>(null);
+  const [postMortemAssign,setPostMortemAssign] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [expKind, setExpKind] = useState<ExperimentKind>("ephys");
@@ -295,6 +297,13 @@ export function AnimalLifecycleHub() {
     const reason=window.prompt("请输入强制终止原因", "任务异常终止"); if(reason===null) return;
     setBusy(true); setError("");
     try { const res=await fetch("/api/animal-op-tasks",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"force_terminate",id:task.id,reason})}); const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.error||"terminate_failed"); if(selected) await lookup(selected.id); } catch(e){setError(e instanceof Error?`终止失败：${e.message}`:"终止失败");} finally {setBusy(false);}
+  }
+
+  async function confirmForcedTermination(task: AnimalOpTask) {
+    if (!window.confirm(`确认强制终止此任务？原因：${task.forceRequest?.reason || "未填写"}`)) return;
+    setBusy(true); setError("");
+    try { const res=await fetch("/api/animal-op-tasks",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"confirm_force_terminate",id:task.id})}); const data=await res.json(); if(!res.ok)throw Error(data.error||"confirm_failed"); if(selected)await lookup(selected.id); }
+    catch(e){setError(e instanceof Error ? `确认失败：${e.message}` : "确认失败");} finally {setBusy(false);}
   }
 
   async function reportDeath() {
@@ -571,11 +580,13 @@ export function AnimalLifecycleHub() {
               <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-3">
                 <p className="font-semibold text-thu">待处理任务：{({fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死",perfusion:"灌流",ephys:"光标记"} as Record<string,string>)[activeSimpleTask.opType] || activeSimpleTask.opType}</p>
                 <p className="mt-1 text-xs text-lab-muted">小鼠 {activeSimpleTask.animalIds.join("、")} · 派发人 {activeSimpleTask.createdByName}{activeSimpleTask.note ? ` · ${activeSimpleTask.note}` : ""}</p>
-                {(activeSimpleTask.assigneeUserId===user.id || isSupervisor) ? <div className="mt-3 flex gap-2"><FluentButton disabled={busy} onClick={()=>void finishSimpleTask(activeSimpleTask)}>确认完成</FluentButton><FluentButton variant="outline" disabled={busy} onClick={()=>void terminateSimpleTask(activeSimpleTask)}>强制终止任务</FluentButton></div> : <p className="mt-2 text-xs text-lab-muted">任务进行中，可由负责人或动物房主管强制终止。</p>}
+                {activeSimpleTask.forceRequest && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{activeSimpleTask.forceRequest.requestedByName} 申请强制终止，原因：{activeSimpleTask.forceRequest.reason}。{activeSimpleTask.forceRequest.requiredUserIds.includes(user.id) && !activeSimpleTask.forceRequest.approvedUserIds.includes(user.id) && <FluentButton disabled={busy} onClick={()=>void confirmForcedTermination(activeSimpleTask)}>确认强制终止</FluentButton>}</div>}
+                {(activeSimpleTask.assigneeUserId===user.id || isSupervisor) ? <div className="mt-3 flex gap-2"><FluentButton disabled={busy} onClick={()=>void finishSimpleTask(activeSimpleTask)}>确认完成</FluentButton><FluentButton variant="outline" disabled={busy || !!activeSimpleTask.forceRequest} onClick={()=>void terminateSimpleTask(activeSimpleTask)}>申请强制终止任务</FluentButton></div> : <p className="mt-2 text-xs text-lab-muted">任务进行中。</p>}
               </div>
             ) : null}
             <div className="mb-4">
               <h3 className="text-lg font-bold text-thu">{selected.id}</h3>
+              {(selected.deathAt || selected.status === "deceased") && (selected.claimantUserId === user?.id || isSupervisor) && <FluentButton className="mt-2" onClick={()=>setPostMortemAssign(true)}>派发死亡后任务（切片）</FluentButton>}
               <p className="text-sm text-lab-muted">
                 {selected.strain} · {selected.cageLocation} · 认领：{selected.claimantName || "—"} ·
                 技术员：{selected.technicianName || "—"}
@@ -652,17 +663,18 @@ export function AnimalLifecycleHub() {
             {isStudent && pendingClose && pendingClose.studentUserId === user.id ? (
               <div className="mb-4 space-y-2 rounded-lg bg-violet-50/80 p-3">
                 <p className="text-xs font-medium text-violet-900">
-                  技术员已完成「{pendingClose.title}」，请填写本地 NAS 文件夹路径后闭环
+                  技术员已完成「{pendingClose.title}」，请确认指定路径中是否看到文件。
                 </p>
                 <FluentInput
                   label="NAS 数据路径"
-                  value={nasPath}
+                  value={pendingClose.nasDataPath || nasPath}
+                  disabled={!!pendingClose.nasDataPath}
                   onChange={(e) => setNasPath(e.target.value)}
                   placeholder="\\\\NAS\\lab\\project\\mouse001\\"
                 />
                 {pendingClose.dataTransferred === true ? <label className="block text-sm">是否在文件夹中看到此文件<select className="ml-2 rounded border p-2" value={studentFileSeen === null ? "" : String(studentFileSeen)} onChange={(e) => setStudentFileSeen(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否（通知技术员核查）</option></select></label> : null}
                 <FluentButton
-                  disabled={busy || !nasPath.trim() || (pendingClose.dataTransferred === true && studentFileSeen === null)}
+                  disabled={busy || !(pendingClose.nasDataPath || nasPath).trim() || (pendingClose.dataTransferred === true && studentFileSeen === null)}
                   onClick={() =>
                     void patchOperation(pendingClose.id, "student_close", { nasDataPath: nasPath, studentFileSeen })
                   }
@@ -881,6 +893,7 @@ export function AnimalLifecycleHub() {
             </div>
           )}
         </GlassPanel>
+        <AssignAnimalOpModal open={postMortemAssign} animalIds={selected ? [selected.id] : []} postMortem onClose={()=>setPostMortemAssign(false)} onCreated={()=>{setPostMortemAssign(false);if(selected)void lookup(selected.id);}} />
       </div>
     </div>
   );

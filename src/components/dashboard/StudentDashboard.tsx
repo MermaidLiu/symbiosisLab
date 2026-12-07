@@ -167,7 +167,7 @@ export function StudentDashboard() {
   );
 
   const ongoingRestrictionTasks = useMemo(() => managed
-    .filter((animal) => animal.claimantUserId === user?.id)
+    .filter((animal) => animal.claimantUserId === user?.id && !animal.exitedAt && !animal.deathAt && animal.status !== "deceased")
     .flatMap((animal) => ([
       ...(animal.fastingStartedAt ? ["fasting" as const] : []),
       ...(animal.waterDeprivationStartedAt ? ["water_deprivation" as const] : []),

@@ -57,6 +57,7 @@ const OP_TYPE_TITLE: Record<string, string> = {
   euthanasia: "处死",
   perfusion: "灌流",
   surgery: "手术",
+  sectioning: "切片",
   other: "其他实验",
 };
 
@@ -110,7 +111,7 @@ export async function POST(req: NextRequest) {
   if ((user.accountStatus ?? "active") !== "active") return jsonError("account_not_active", 403);
   if (animalIds.some(id => {
     const a = findAnimal(store, id);
-    return !a || a.exitedAt || a.deathAt || a.status === "deceased" || (!canManageAnimals(user.roles) && a.claimantUserId !== user.id);
+    return !a || ((a.exitedAt || a.deathAt || a.status === "deceased") && opTypeRaw !== "sectioning") || (!canManageAnimals(user.roles) && a.claimantUserId !== user.id);
   })) return jsonError("invalid_or_unauthorized_animals", 403);
   const assignee = store.users.find((u) => u.id === assigneeUserId);
   if (!assignee || !canReceiveAnimalOps(assignee.roles) || (assignee.accountStatus ?? "active") !== "active") {
@@ -126,6 +127,7 @@ export async function POST(req: NextRequest) {
     remainingSteps.push({ opType: step.opType, assigneeUserId: person.id, assigneeName: displayName(person) });
   }
   const allTypes = [opTypeRaw, ...remainingSteps.map((step) => step.opType)];
+  if (animalIds.some(id => { const a=findAnimal(store,id); return a && (a.exitedAt || a.deathAt || a.status === "deceased"); }) && allTypes.some(type=>type!=="sectioning")) return jsonError("invalid_steps",400);
   if (allTypes.slice(0, -1).includes("euthanasia")) return jsonError("euthanasia_must_be_last", 400);
   const urgency = urgencyFromFlags(necessary, urgent);
   const now = new Date().toISOString();
@@ -183,6 +185,7 @@ export async function POST(req: NextRequest) {
           dispatchOpType:opTypeRaw,
           kind,
           title,
+          nasDataPath: String(body.nasDataPath || "").trim().slice(0,1000) || undefined,
           technicianUserId: assignee.id,
           technicianName: displayName(assignee),
           studentUserId: a.claimantUserId ?? user.id,
@@ -392,7 +395,7 @@ export async function PATCH(req: NextRequest) {
   }
 
   // 卡死任务的安全终止：派发人、当前负责人或动物房主管均可终止，并恢复小鼠可继续处理状态。
-  if (action === "force_terminate") {
+  if (action === "force_terminate" || action === "confirm_force_terminate") {
     const taskId = String(body.id ?? "").trim();
     const reason = String(body.reason ?? "").trim() || "任务异常终止";
     if (!taskId) return jsonError("invalid_body", 400);
@@ -402,14 +405,28 @@ export async function PATCH(req: NextRequest) {
       const task=(s.animalOpTasks||[]).find(t=>t.id===taskId);
       if(!task){fail="not_found";return;}
       if(task.status!=="scheduled"){fail="invalid_state";return;}
-      if(task.createdByUserId!==user.id && task.assigneeUserId!==user.id && !canManageAnimals(user.roles)){fail="forbidden";return;}
+      if(action === "force_terminate") {
+        if(!canManageAnimals(user.roles) && !canReceiveAnimalOps(user.roles)){fail="forbidden";return;}
+        if(task.forceRequest){fail="already_requested";return;}
+        const requiredUserIds=[...new Set(task.animalIds.map(aid=>findAnimal(s,aid)?.claimantUserId).filter((id):id is string=>Boolean(id)))];
+        if(!requiredUserIds.length) requiredUserIds.push(task.createdByUserId);
+        task.forceRequest={reason,requestedBy:user.id,requestedByName:displayName(user),requestedAt:new Date().toISOString(),requiredUserIds,approvedUserIds:[]};
+        pushNotificationToUsers(s,requiredUserIds,{title:"强制终止任务待确认",titleEn:"Confirm forced termination",message:`${displayName(user)} 申请强制终止「${OP_TYPE_TITLE[task.opType] || task.opType}」（${task.animalIds.join("、")}），原因：${reason}。请打开详情确认。`,messageEn:"A forced termination requires your confirmation.",link:`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0])}&taskId=${encodeURIComponent(task.id)}`,animalId:task.animalIds[0]});
+        stopped={...task}; return;
+      }
+      if(!task.forceRequest || !task.forceRequest.requiredUserIds.includes(user.id)){fail="forbidden";return;}
+      if(!task.forceRequest.approvedUserIds.includes(user.id)) task.forceRequest.approvedUserIds.push(user.id);
+      if(!task.forceRequest.requiredUserIds.every(id=>task.forceRequest!.approvedUserIds.includes(id))){stopped={...task};return;}
+      const confirmedReason=task.forceRequest.reason;
       const now=new Date().toISOString();
-      task.status="cancelled"; task.completedAt=now; task.receiptNote=`强制终止：${reason}`;
+      task.status="cancelled"; task.completedAt=now; task.receiptNote=`负责人确认强制终止：${confirmedReason}`;
       for(const aid of task.animalIds){
-        for(const op of s.experimentOperations||[]){if(op.animalId===aid && (op.status==="open"||op.status==="tech_submitted")){op.status="force_closed";op.closedAt=now;op.updatedAt=now;op.forceClosedBy=user.id;op.forceClosedByName=displayName(user);op.forceCloseReason=reason;}}
-        const animal=findAnimal(s,aid); if(animal){finalizeRegistrationAfterClose(animal);animal.technicianUserId=undefined;animal.technicianName=undefined;animal.lastOpBackfill=false;appendLifecycleTrace(s,{animalId:aid,timestamp:now,action:"task_force_terminated",userId:user.id,userName:displayName(user),details:`任务强制终止：${reason}`});}
+        for(const op of s.experimentOperations||[]){if(op.animalId===aid && (op.status==="open"||op.status==="tech_submitted")){op.status="force_closed";op.closedAt=now;op.updatedAt=now;op.forceClosedBy=user.id;op.forceClosedByName=displayName(user);op.forceCloseReason=confirmedReason;}}
+        const animal=findAnimal(s,aid); if(animal){finalizeRegistrationAfterClose(animal);animal.technicianUserId=undefined;animal.technicianName=undefined;animal.lastOpBackfill=false;appendLifecycleTrace(s,{animalId:aid,timestamp:now,action:"task_force_terminated",userId:user.id,userName:displayName(user),details:`负责人确认强制终止：${confirmedReason}`});}
       }
       s.notifications=s.notifications.map(n=>n.animalTaskId===task.id?{...n,read:true,handled:true}:n);
+      const recipients=[...new Set([task.createdByUserId,...task.animalIds.map(aid=>findAnimal(s,aid)?.claimantUserId).filter((id):id is string=>Boolean(id))])];
+      pushNotificationToUsers(s,[...new Set([...recipients,task.forceRequest.requestedBy])],{title:"负责人已确认强制终止",titleEn:"Forced termination confirmed",message:`「${OP_TYPE_TITLE[task.opType] || task.opType}」已确认终止，原因：${confirmedReason}。`,messageEn:"The forced termination was confirmed.",link:`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0])}`,animalId:task.animalIds[0]});
       stopped={...task};
     });
     if(fail) return jsonError(fail,fail==="forbidden"?403:fail==="invalid_state"?409:404);
@@ -438,6 +455,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (body.status === "done" && !isAssignee) { forbidden = true; return; }
+    if (body.status === "done" && EXPERIMENT_DISPATCH_TYPES.has(cur.opType) && cur.animalIds.some((id) => Boolean(openOperationForAnimal(s, id)))) { forbidden = true; return; }
     if (body.status === "done" && cur.remainingSteps?.length && cur.animalIds.some((id) => Boolean(openOperationForAnimal(s, id)))) { forbidden = true; return; }
     const prevStatus = cur.status;
     const next = { ...cur };
@@ -469,6 +487,7 @@ export async function PATCH(req: NextRequest) {
           if (!animal) continue;
           animal.status = "deceased"; animal.recordingStatus = "dead"; animal.deathAt = now;
           animal.lifecycleStatus = "euthanasia"; animal.exitedAt = now;
+          animal.fastingStartedAt = undefined; animal.waterDeprivationStartedAt = undefined;
           animal.cageId = undefined; animal.cageLocation = "已退出";
           setRegistrationStatus(animal, "deceased");
           const ids=s.users.filter(u=>canManageAnimals(u.roles)||u.id===animal.claimantUserId||u.id===animal.technicianUserId).map(u=>u.id);
@@ -480,11 +499,12 @@ export async function PATCH(req: NextRequest) {
         for (const aid of next.animalIds) {
           const animal=findAnimal(s,aid); if(!animal) continue;
           animal.exitedAt=now; animal.cageId=undefined; animal.cageLocation="已退出";
+          animal.fastingStartedAt=undefined; animal.waterDeprivationStartedAt=undefined;
           appendLifecycleTrace(s,{animalId:aid,timestamp:now,action:"perfusion_exit",userId:user.id,userName:displayName(user),details:"灌流完成，已退出笼位"});
         }
       }
-      if (next.opType === "fasting") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal) animal.fastingStartedAt=now; }
-      if (next.opType === "water_deprivation") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal) animal.waterDeprivationStartedAt=now; }
+      if (next.opType === "fasting") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal && !animal.exitedAt && !animal.deathAt) animal.fastingStartedAt=now; }
+      if (next.opType === "water_deprivation") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal && !animal.exitedAt && !animal.deathAt) animal.waterDeprivationStartedAt=now; }
       if (next.opType === "stop_fasting") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal) animal.fastingStartedAt=undefined; }
       if (next.opType === "stop_water_deprivation") for (const aid of next.animalIds) { const animal=findAnimal(s,aid); if(animal) animal.waterDeprivationStartedAt=undefined; }
     }
@@ -505,12 +525,11 @@ export async function PATCH(req: NextRequest) {
         euthanasia: "处死",
         perfusion: "灌流取材",
         surgery: "手术",
+        sectioning: "切片",
         other: "其他",
       };
       const opZh = opLabel[next.opType] ?? next.opType;
-      const receipt =
-        next.receiptNote ||
-        `${displayName(user)} 已完成「${opZh}」操作（${next.animalIds.length} 只小鼠）`;
+      const receipt = `${displayName(user)} 已完成「${opZh}」：${next.animalIds.join("、")}${next.receiptNote ? `；处理说明：${next.receiptNote}` : ""}`;
       s.notifications.unshift({
         id: uid("ntf"),
         userId: next.createdByUserId,

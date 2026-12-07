@@ -395,6 +395,7 @@ export const api = {
   },
 
   createAnimalOpTask: (data: {
+    nasDataPath?: string;
     assistantNames?: string;
     steps?: { opType: import("@/types/animal-ops").AnimalOpType; assigneeUserId: string }[];
     animalIds: string[];

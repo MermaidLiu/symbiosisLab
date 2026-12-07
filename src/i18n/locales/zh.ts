@@ -731,6 +731,7 @@ const zh = {
         euthanasia: "处死",
         perfusion: "灌流取材",
         surgery: "手术",
+        sectioning: "切片",
         other: "其他",
       },
     },

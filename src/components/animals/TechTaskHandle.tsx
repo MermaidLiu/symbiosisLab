@@ -47,6 +47,7 @@ export function TechTaskHandle() {
   const [animal, setAnimal] = useState<ManagedAnimal | null>(null);
   const [operation, setOperation] = useState<ExperimentOperation | null>(null);
   const [task, setTask] = useState<AnimalOpTask | null>(null);
+  const [batchAnimals, setBatchAnimals] = useState<{id:string;name:string;status:string}[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [verified, setVerified] = useState(false);
@@ -86,7 +87,20 @@ export function TechTaskHandle() {
         ops[0] ||
         null;
       setOperation(op);
-      setTask(tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled") || null);
+      const batch = tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled") || null;
+      setTask(batch);
+      if (batch && batch.animalIds.length > 1) {
+        const entries = await Promise.all(batch.animalIds.map(async (id) => {
+          try {
+            const response = await fetch(`/api/animal-lifecycle?animalId=${encodeURIComponent(id)}`, { credentials: "same-origin" });
+            if (!response.ok) throw new Error();
+            const item = await response.json();
+            const relevant = (item.operations as ExperimentOperation[]).find(o => o.dispatchOpType === batch.opType && o.technicianUserId === batch.assigneeUserId && o.createdAt >= batch.createdAt);
+            return { id, name: item.animal?.displayName || id, status: relevant ? OP_STATUS[relevant.status] || relevant.status : "待处理" };
+          } catch { return { id, name: id, status: "状态暂不可用" }; }
+        }));
+        setBatchAnimals(entries);
+      } else setBatchAnimals([]);
       if (op) {
         setExpKind(op.kind);
         setExpTitle(op.title || KIND_LABEL[op.kind]);
@@ -115,6 +129,12 @@ export function TechTaskHandle() {
     setDataTransferred(null);
   }, [operation?.id, animalId]);
 
+  useEffect(() => {
+    setVerified(false);
+    setCageInput("");
+    setVerifyMsg("");
+  }, [animalId]);
+
   function codesMatch(scanned: string, target: ManagedAnimal | null, expectedId: string): boolean {
     const s = scanned.trim().toUpperCase();
     if (!s) return false;
@@ -139,7 +159,7 @@ export function TechTaskHandle() {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "lookup_cage", cageCode: raw }),
+        body: JSON.stringify({ action: "lookup_cage", cageCode: raw, targetAnimalId: animalId }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -314,6 +334,7 @@ export function TechTaskHandle() {
           </FluentButton>
         }
       />
+      {batchAnimals.length > 1 && <GlassPanel className="mx-6 mt-4"><h2 className="font-semibold text-thu">本次任务 · {batchAnimals.length} 只小鼠</h2><p className="mt-1 text-xs text-lab-muted">请选择小鼠，逐只核验并提交处理结果。</p><div className="mt-3 flex flex-wrap gap-2">{batchAnimals.map(item => <Link key={item.id} href={`/animals/task-handle?animalId=${encodeURIComponent(item.id)}`} className={`rounded-lg border px-3 py-2 text-sm ${item.id === animalId ? "border-purple-600 bg-purple-50 text-purple-900" : "border-slate-200 bg-white"}`}>{item.name}{item.name !== item.id ? `（${item.id}）` : ""} · {item.status}</Link>)}</div></GlassPanel>}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-24 md:p-6">
         {error ? (
           <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
@@ -438,6 +459,7 @@ export function TechTaskHandle() {
                 onChange={(e) => setResultNote(e.target.value)}
               />
               <div>
+                {operation?.nasDataPath && <p className="mb-2 rounded bg-violet-50 p-3 text-sm">学生指定存储路径：{operation.nasDataPath}</p>}
                 <label className="block text-sm">是否传输<select className="ml-2 rounded border p-2" value={dataTransferred === null ? "" : String(dataTransferred)} onChange={(e) => setDataTransferred(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否</option></select></label>
                 <input
                   ref={fileRef}

@@ -262,6 +262,25 @@ export function ManagedAnimals({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [techScope, isClaimCatalog, isOpsStaff]);
 
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const { managedAnimals } = await api.managedAnimals();
+        if (!cancelled) {
+          setCachePartial({ managedAnimals });
+          setAnimals(techScope ? managedAnimals.filter(a => a.technicianUserId === techScope) : managedAnimals);
+        }
+      } catch { /* 保留当前列表，等待下次刷新 */ }
+    };
+    const timer = window.setInterval(() => void refresh(), 15000);
+    const onVisible = () => void refresh();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => { cancelled = true; window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
+  }, [techScope]);
+
   function pendingIdsFromApps(apps: OperationApplication[]) {
     const ids = new Set<string>();
     for (const app of apps) {
@@ -843,17 +862,21 @@ export function ManagedAnimals({
     }
     setForceSaving(true);
     try {
-      await api.forceHandleAnimals({
-        animalIds: forceIds,
-        note: forceNote.trim(),
-        completeRelatedTasks: forceCloseTasks,
-      });
+      const response = await fetch("/api/animal-op-tasks", { credentials: "same-origin" });
+      if (!response.ok) throw new Error("无法获取任务");
+      const data = await response.json();
+      const tasks = (data.tasks as AnimalOpTask[]).filter(task => task.status === "scheduled" && task.animalIds.some(id => forceIds.includes(id)));
+      if (!tasks.length) throw new Error("未找到进行中的派发任务，请联系管理员检查历史实验记录");
+      for (const task of tasks) {
+        const result = await fetch("/api/animal-op-tasks", { method:"PATCH", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:JSON.stringify({action:"force_terminate",id:task.id,reason:forceNote.trim()}) });
+        if (!result.ok) { const problem = await result.json().catch(()=>({})); throw new Error(problem.error === "already_requested" ? "该任务已提交申请，等待负责人确认" : problem.error || "申请失败"); }
+      }
       setForceOpen(false);
       setForceIds([]);
       setSelected(new Set());
-      showToast(m.forceHandleOk);
-    } catch {
-      showToast(m.forceHandleFail);
+      showToast("强制终止申请已发送，等待负责人确认后解锁");
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : m.forceHandleFail);
     } finally {
       setForceSaving(false);
     }
@@ -970,7 +993,11 @@ export function ManagedAnimals({
 
   function handleRefresh() {
     setApplied({ ...applied });
-    showToast(m.refresh);
+    void api.managedAnimals().then(({ managedAnimals }) => {
+      setCachePartial({ managedAnimals });
+      setAnimals(scopeList(managedAnimals));
+      showToast(m.refresh);
+    }).catch(() => showToast("刷新失败，请检查网络后重试"));
   }
 
   function toggleColumn(key: ColumnKey) {
@@ -1225,6 +1252,12 @@ export function ManagedAnimals({
 
   return (
     <div className={clsx(!embedded && "flex min-h-0 flex-1 flex-col overflow-hidden")}>
+      {user?.roles.includes("super_admin") && <div className="px-6 pt-4"><button className="rounded-lg border border-red-300 bg-red-50 px-4 py-2 text-sm font-semibold text-red-800" onClick={async()=>{
+        if(!window.confirm("将清空全部小鼠、动物申请、任务、实验记录和已占用编号；笼位保留为空，账号、仪器和预约保留。系统会先在服务器备份。确认继续？"))return;
+        const confirmation=window.prompt("请输入“清空全部小鼠数据”以确认。此操作会影响所有用户。");
+        if(confirmation!=="清空全部小鼠数据")return;
+        try{const response=await fetch("/api/admin/clear-animal-data",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});const data=await response.json();if(!response.ok)throw new Error(data.error||"清理失败");setAnimals([]);setSelected(new Set());window.alert(`已清理 ${data.count} 只小鼠及关联记录。服务器备份：${data.backup}`);window.location.reload();}catch{window.alert("清理失败，请联系服务器管理员检查备份及日志。");}
+      }}>清理全部小鼠测试数据</button></div>}
       {!embedded && (
         <PageHeader
           title={
@@ -2138,10 +2171,10 @@ export function ManagedAnimals({
           <input
             type="checkbox"
             className="mt-1 accent-thu"
-            checked={forceCloseTasks}
-            onChange={(e) => setForceCloseTasks(e.target.checked)}
+            checked={true}
+            disabled
           />
-          <span>{m.forceCloseTasks}</span>
+          <span>申请终止关联任务（需负责人确认）</span>
         </label>
       </FluentModal>
     </div>

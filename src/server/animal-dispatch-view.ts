@@ -10,9 +10,11 @@ const OP_TYPE_LABEL: Record<string, string> = {
   stop_water_deprivation: "停止禁水",
   signal_collection: "数据采集",
   ephys: "光标记",
+  behavior: "行为学",
   euthanasia: "处死",
   perfusion: "灌流",
   surgery: "手术",
+  sectioning: "切片",
   other: "其他实验",
 };
 

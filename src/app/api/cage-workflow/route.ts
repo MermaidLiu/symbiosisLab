@@ -68,23 +68,28 @@ export async function POST(req: NextRequest) {
     } else {
       if (!animal) { error = "not_found"; return; }
       const assigned = animal.technicianUserId === user.id || s.animalOpTasks?.some(t => t.assigneeUserId === user.id && t.status === "scheduled" && t.animalIds.includes(id));
-      if (!manager && animal.claimantUserId !== user.id && !(action === "surgery" && assigned)) { error = "forbidden"; return; }
+      if (!manager && animal.claimantUserId !== user.id && !(action === "surgery" && assigned) && !((action === "exit" || action === "transfer" || (action === "edit" && b.field === "entryType")) && canReceiveAnimalOps(user.roles))) { error = "forbidden"; return; }
       if (animal.exitedAt || animal.deathAt) { error = "animal_exited"; return; }
       const manualSurgeryExit=action==="exit"&&Boolean(animal.surgeryCompletedAt)&&(animal.entryType==="blank"||(!animal.entryType&&animal.purpose==="blank"));
-      if (!manualSurgeryExit && (action === "exit" || action === "transfer") && (animal.animalLock || openOperationForAnimal(s, id))) { error = "animal_locked"; return; }
+      if (!manualSurgeryExit && action === "exit" && (animal.animalLock || openOperationForAnimal(s, id))) { error = "animal_locked"; return; }
     }
     if(action === "edit") {
       const field=String(b.field||"");const value=String(b.value??"").trim();
-      if(!["qrCode","displayName","ownerUserId","strain","cageEntryAt","cageLabelNote"].includes(field)){error="invalid_body";return;}
+      if(!["qrCode","displayName","ownerUserId","strain","cageEntryAt","cageLabelNote","entryType"].includes(field)){error="invalid_body";return;}
       if(field==="ownerUserId"&&!manager){error="forbidden";return;}
       // 空白鼠可在开始操作后补绑二维码；其余关键字段仍须先闭环。
-      if(field!=="cageLabelNote"&&field!=="qrCode"&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
+      if(field!=="cageLabelNote"&&field!=="qrCode"&&field!=="entryType"&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
       const before = field === "ownerUserId" ? animal!.claimantName || "未分配" : String(animal![field as keyof ManagedAnimal] ?? "未填写");
-      const fieldLabel: Record<string, string> = { qrCode: "二维码编号", displayName: "小鼠名", ownerUserId: "所属人", strain: "品系", cageEntryAt: "进入日期", cageLabelNote: "备注" };
+      const fieldLabel: Record<string, string> = { qrCode: "二维码编号", displayName: "小鼠名", ownerUserId: "所属人", strain: "品系", cageEntryAt: "进入日期", cageLabelNote: "备注", entryType: "进入类型" };
       if(field==="qrCode"){
         if(!value||value.length>2048){error="invalid_body";return;}
         if(s.managedAnimals.some(a=>a.id!==id&&a.qrCode===value)){error="id_or_qr_exists";return;}
         animal!.qrCode=value;
+      }else if(field==="entryType"){
+        if(!["electrode","electrode_young","immune_surgery","blank","other"].includes(value)){error="invalid_body";return;}
+        const other=String(b.entryTypeOther||"").trim().slice(0,200);if(value==="other"&&!other){error="entry_type_other_required";return;}
+        animal!.entryType=value;animal!.entryTypeOther=value==="other"?other:undefined;
+        animal!.purpose=value==="immune_surgery"?"immunity":value==="electrode"||value==="electrode_young"?"signal_processing":value==="blank"?"blank":animal!.purpose;
       }else if(field==="ownerUserId"){
         const person=s.users.find(u=>u.id===value);if(!person){error="invalid_owner";return;}
         animal!.claimantUserId=person.id;animal!.claimantName=person.name;
@@ -112,7 +117,7 @@ export async function POST(req: NextRequest) {
       animal!.cageId = cage.id; animal!.cageLocation = number;
       if (action === "enroll") { for(const item of entering){item.cageId=cage.id;item.cageLocation=number;} s.managedAnimals.unshift(...entering); }
     }
-    if (action === "exit") { animal!.exitedAt = now; animal!.exitReason = reason; animal!.cageId = undefined; animal!.cageLocation = "已退出"; auditDetails = `退出笼位：${animal!.displayName || animal!.id}，${from} → 已退出；原因：${reason}`; }
+    if (action === "exit") { animal!.exitedAt = now; animal!.fastingStartedAt = undefined; animal!.waterDeprivationStartedAt = undefined; animal!.exitReason = reason; animal!.cageId = undefined; animal!.cageLocation = "已退出"; auditDetails = `退出笼位：${animal!.displayName || animal!.id}，${from} → 已退出；原因：${reason}`; }
     if (action === "notes") animal!.cageLabelNote = String(b.note || "").slice(0, 4000);
     if (action === "surgery") {
       const images = Array.isArray(b.imageUrls) ? b.imageUrls.filter((x: unknown) => typeof x === "string" && x.startsWith("/uploads/experiments/")) : [];
