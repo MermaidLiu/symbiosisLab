@@ -61,6 +61,7 @@ export function TechTaskHandle() {
   const [studentFileSeen, setStudentFileSeen] = useState<boolean | null>(null);
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [editingSubmission, setEditingSubmission] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
@@ -282,7 +283,7 @@ export function TechTaskHandle() {
     setError("");
     try {
       let op = operation;
-      if (!op || op.status !== "open") {
+      if (!op || (op.status !== "open" && op.status !== "tech_submitted")) {
         op = await ensureOperation();
       }
       if (!op) return;
@@ -303,6 +304,7 @@ export function TechTaskHandle() {
         return;
       }
       setOperation(data.operation);
+      setEditingSubmission(false);
       setVerifyMsg("已提交给学生，请等待学生填写 NAS 路径闭环。");
     } catch {
       setError("提交失败");
@@ -320,7 +322,7 @@ export function TechTaskHandle() {
     );
   }
 
-  const done = operation?.status === "tech_submitted" || operation?.status === "closed";
+  const done = (operation?.status === "tech_submitted" && !editingSubmission) || operation?.status === "closed";
   const publishedAt = task?.createdAt || operation?.createdAt;
 
   return (
@@ -421,9 +423,10 @@ export function TechTaskHandle() {
             步骤 3 · 选择操作并拍照 · 步骤 4 · 提交学生
           </p>
           {done ? (
-            <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+            <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
               已提交给学生。学生填写 NAS 路径闭环后，该鼠可参与后续实验。
-            </p>
+              {operation?.status === "tech_submitted" && operation.technicianUserId === user?.id && <button className="ml-3 underline" onClick={()=>{setAssistantNames(operation.assistantNames||"");setResultNote(operation.resultNote||"");setDataTransferred(operation.dataTransferred ?? null);setPhotoUrls(operation.resultImageUrls||[]);setEditingSubmission(true);}}>修改提交内容</button>}
+            </div>
           ) : (
             <div className="space-y-3">
               {!verified ? (

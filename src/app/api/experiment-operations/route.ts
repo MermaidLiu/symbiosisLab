@@ -212,7 +212,7 @@ export async function PATCH(req: NextRequest) {
         fail = "forbidden";
         return;
       }
-      if (op.status !== "open") {
+      if (op.status !== "open" && op.status !== "tech_submitted") {
         fail = "invalid_state";
         return;
       }
@@ -258,6 +258,14 @@ export async function PATCH(req: NextRequest) {
         finalizeRegistrationAfterClose(animal);
         completeScheduledTasksAfterExperimentClose(s, op.animalId, op.dispatchOpType === "perfusion" ? "灌流已完成，已退出笼位" : "手术已完成，无需填写 NAS 路径", now, op.backfill);
       }
+    } else if (action === "student_return") {
+      if (op.studentUserId !== user.id) { fail = "forbidden"; return; }
+      if (op.status !== "tech_submitted") { fail = "invalid_state"; return; }
+      const reason = String(body.reason || "").trim().slice(0, 1000);
+      if (!reason) { fail = "reason_required"; return; }
+      op.status = "open"; op.studentFileSeen = undefined; op.updatedAt = now;
+      appendLifecycleTrace(s, {animalId:op.animalId,timestamp:now,action:"student_return",userId:user.id,userName:user.name,details:`学生退回任务：${reason}`,operationId:op.id});
+      pushNotificationToUsers(s,[op.technicianUserId],{title:"学生退回任务，请重新提交",titleEn:"Task returned",message:`小鼠 ${op.animalId} 的「${op.title}」被退回：${reason}`,messageEn:"The student returned the task for revision.",link:`/animals/task-handle?animalId=${encodeURIComponent(op.animalId)}&operationId=${encodeURIComponent(op.id)}`,kind:"experiment_operation",operationId:op.id,animalId:op.animalId});
     } else if (action === "student_close") {
       if (op.studentUserId !== user.id && !canSuperviseAnimalFacility(user.roles)) return;
       if (op.status !== "tech_submitted") return;

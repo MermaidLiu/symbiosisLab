@@ -266,7 +266,7 @@ export function AnimalLifecycleHub() {
         `/api/animal-lifecycle?animalId=${encodeURIComponent(animalId)}`,
         { credentials: "same-origin" }
       );
-      if (!res.ok) throw new Error("not_found");
+      if (!res.ok) { const problem=await res.json().catch(()=>({})); throw new Error(problem.error || "not_found"); }
       const data = await res.json();
       setSelected(data.animal);
       setTaskRecords(data.tasks || []);
@@ -276,8 +276,8 @@ export function AnimalLifecycleHub() {
       setOperations(data.operations ?? []);
       setTraces(data.traces ?? []);
       setScanId(animalId);
-    } catch {
-      setError("未找到该 Animal ID");
+    } catch (e) {
+      setError(e instanceof Error && e.message === "ambiguous_animal" ? "有多只小鼠使用这个名称，请使用唯一的小鼠 ID 或二维码编号查询。" : "未找到该小鼠，请检查小鼠名、ID 或二维码编号");
       setSelected(null);
     } finally {
       setBusy(false);
@@ -586,7 +586,7 @@ export function AnimalLifecycleHub() {
             ) : null}
             <div className="mb-4">
               <h3 className="text-lg font-bold text-thu">{selected.id}</h3>
-              {(selected.deathAt || selected.status === "deceased") && (selected.claimantUserId === user?.id || isSupervisor) && <FluentButton className="mt-2" onClick={()=>setPostMortemAssign(true)}>派发死亡后任务（切片）</FluentButton>}
+              {(selected.deathAt || selected.status === "deceased") && (selected.claimantUserId === user?.id || isSupervisor) && <FluentButton className="mt-2" onClick={()=>setPostMortemAssign(true)}>派发死亡后任务</FluentButton>}
               <p className="text-sm text-lab-muted">
                 {selected.strain} · {selected.cageLocation} · 认领：{selected.claimantName || "—"} ·
                 技术员：{selected.technicianName || "—"}
@@ -673,6 +673,7 @@ export function AnimalLifecycleHub() {
                   placeholder="\\\\NAS\\lab\\project\\mouse001\\"
                 />
                 {pendingClose.dataTransferred === true ? <label className="block text-sm">是否在文件夹中看到此文件<select className="ml-2 rounded border p-2" value={studentFileSeen === null ? "" : String(studentFileSeen)} onChange={(e) => setStudentFileSeen(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否（通知技术员核查）</option></select></label> : null}
+                <FluentButton variant="outline" disabled={busy} onClick={()=>{const reason=window.prompt("请输入退回原因，技术员将重新提交：");if(reason?.trim())void patchOperation(pendingClose.id,"student_return",{reason:reason.trim()});}}>退回技术员重新提交</FluentButton>
                 <FluentButton
                   disabled={busy || !(pendingClose.nasDataPath || nasPath).trim() || (pendingClose.dataTransferred === true && studentFileSeen === null)}
                   onClick={() =>

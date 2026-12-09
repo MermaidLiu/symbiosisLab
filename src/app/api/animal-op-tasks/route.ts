@@ -111,7 +111,7 @@ export async function POST(req: NextRequest) {
   if ((user.accountStatus ?? "active") !== "active") return jsonError("account_not_active", 403);
   if (animalIds.some(id => {
     const a = findAnimal(store, id);
-    return !a || ((a.exitedAt || a.deathAt || a.status === "deceased") && opTypeRaw !== "sectioning") || (!canManageAnimals(user.roles) && a.claimantUserId !== user.id);
+    return !a || ((a.exitedAt || a.deathAt || a.status === "deceased") && !["sectioning", "other"].includes(opTypeRaw)) || (!canManageAnimals(user.roles) && a.claimantUserId !== user.id);
   })) return jsonError("invalid_or_unauthorized_animals", 403);
   const assignee = store.users.find((u) => u.id === assigneeUserId);
   if (!assignee || !canReceiveAnimalOps(assignee.roles) || (assignee.accountStatus ?? "active") !== "active") {
@@ -127,7 +127,9 @@ export async function POST(req: NextRequest) {
     remainingSteps.push({ opType: step.opType, assigneeUserId: person.id, assigneeName: displayName(person) });
   }
   const allTypes = [opTypeRaw, ...remainingSteps.map((step) => step.opType)];
-  if (animalIds.some(id => { const a=findAnimal(store,id); return a && (a.exitedAt || a.deathAt || a.status === "deceased"); }) && allTypes.some(type=>type!=="sectioning")) return jsonError("invalid_steps",400);
+  const postMortem = animalIds.some(id => { const a=findAnimal(store,id); return !!a && Boolean(a.exitedAt || a.deathAt || a.status === "deceased"); });
+  if (postMortem && allTypes.some(type=>!["sectioning", "other"].includes(type))) return jsonError("invalid_steps",400);
+  if (postMortem && opTypeRaw === "other" && !note) return jsonError("postmortem_note_required",400);
   if (allTypes.slice(0, -1).includes("euthanasia")) return jsonError("euthanasia_must_be_last", 400);
   const urgency = urgencyFromFlags(necessary, urgent);
   const now = new Date().toISOString();
@@ -138,7 +140,7 @@ export async function POST(req: NextRequest) {
     if (!a) return false;
     return !assertCanCreateOperation(a, store);
   });
-  if (EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw) && unlockedIds.length !== animalIds.length) {
+  if (!postMortem && EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw) && unlockedIds.length !== animalIds.length) {
     return jsonError("animal_locked", 409);
   }
   const targetIds = animalIds;
@@ -168,7 +170,7 @@ export async function POST(req: NextRequest) {
     s.animalOpTasks = [task, ...s.animalOpTasks];
 
     const createdOps: string[] = [];
-    if (EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw)) {
+    if (!postMortem && EXPERIMENT_DISPATCH_TYPES.has(opTypeRaw)) {
       for (const animalId of targetIds) {
         const a = findAnimal(s, animalId);
         if (!a) continue;
@@ -221,7 +223,7 @@ export async function POST(req: NextRequest) {
       titleEn: needScan ? "New experiment task (scan required)" : "New animal operation task",
       message: needScan
         ? `${displayName(user)} 派发 ${createdOps.length} 只小鼠：请打开通知进入处理页，扫小程序码与笼码后拍照提交。`
-        : `${displayName(user)} 指派你执行「${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}」：${targetIds.join("、")}`,
+        : `${displayName(user)} 指派你执行「${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}」：${targetIds.join("、")}${note ? `；任务说明：${note}` : ""}`,
       messageEn: needScan
         ? `${displayName(user)} assigned ${createdOps.length} mouse(es). Open handle page, scan QR codes, upload photos.`
         : `${displayName(user)} assigned you an animal op on ${targetIds.length} mouse(es)`,

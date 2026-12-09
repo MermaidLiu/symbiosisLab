@@ -37,15 +37,6 @@ export async function GET(req: NextRequest) {
       normalizeLegacyRegistration(a);
       return a;
     });
-    if (!canViewAllAnimalLifecycle(user.roles)) {
-      if (isAnimalClaimantStudent(user.roles)) {
-        animals = animals.filter((a) => a.claimantUserId === user.id);
-      } else if (!canManageAnimals(user.roles)) {
-        animals = animals.filter(
-          (a) => a.claimantUserId === user.id || a.technicianUserId === user.id
-        );
-      }
-    }
     const operations = (store.experimentOperations ?? []).filter((op) =>
       canViewAllAnimalLifecycle(user.roles)
         ? true
@@ -60,17 +51,13 @@ export async function GET(req: NextRequest) {
   }
 
   const store = getStore();
-  const animal = findAnimal(store, animalId) || store.managedAnimals.find(a => a.qrCode === animalId);
+  const normalized = animalId.toLocaleLowerCase();
+  const exact = store.managedAnimals.filter(a => a.id.toLocaleLowerCase() === normalized || a.qrCode?.toLocaleLowerCase() === normalized);
+  const matches = exact.length ? exact : store.managedAnimals.filter(a => a.displayName?.toLocaleLowerCase() === normalized);
+  if (matches.length > 1) return jsonError("ambiguous_animal", 409);
+  const animal = matches[0];
   if (!animal) return jsonError("not_found", 404);
   normalizeLegacyRegistration(animal);
-
-  const canView =
-    canViewAllAnimalLifecycle(user.roles) ||
-    animal.claimantUserId === user.id ||
-    animal.technicianUserId === user.id ||
-    (store.animalOpTasks ?? []).some(t=>t.assigneeUserId===user.id && t.animalIds.includes(animal.id)) ||
-    canManageAnimals(user.roles);
-  if (!canView) return jsonError("forbidden", 403);
 
   const operations = (store.experimentOperations ?? []).filter((op) => op.animalId === animal.id);
   const traces = (store.animalLifecycleTraces ?? []).filter((t) => t.animalId === animal.id);

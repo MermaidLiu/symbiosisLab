@@ -157,7 +157,7 @@ export function AssignAnimalOpModal({
       setTimeout(() => { onCreated(); onClose(); }, 900);
     } catch (e) {
       const code=e instanceof Error?e.message:"";
-      const messages:Record<string,string>={animal_locked:"小鼠已有未闭环实验，请先完成当前任务和学生确认。",invalid_assignee:"负责人账号尚未激活或无动物操作权限，请重新选择。",invalid_or_unauthorized_animals:"所选小鼠已退出、已处死，或不属于当前账号，请刷新后重选。",account_not_active:"当前账号尚未激活，请联系管理员。",invalid_duration:"结束时间须晚于开始时间。",euthanasia_must_be_last:"处死必须是最后一个步骤。",unauthorized:"登录已过期，请重新登录。",invalid_body:"请完整填写操作、负责人及时间。"};
+      const messages:Record<string,string>={postmortem_note_required:"请在备注中填写具体操作，例如染色或共聚焦拍摄。",animal_locked:"小鼠已有未闭环实验，请先完成当前任务和学生确认。",invalid_assignee:"负责人账号尚未激活或无动物操作权限，请重新选择。",invalid_or_unauthorized_animals:"所选小鼠已退出、已处死，或不属于当前账号，请刷新后重选。",account_not_active:"当前账号尚未激活，请联系管理员。",invalid_duration:"结束时间须晚于开始时间。",euthanasia_must_be_last:"处死必须是最后一个步骤。",unauthorized:"登录已过期，请重新登录。",invalid_body:"请完整填写操作、负责人及时间。"};
       setMsg(messages[code] || `${o.createFail}（${code || "网络异常"}）`);
     } finally {
       setSaving(false);
@@ -193,7 +193,7 @@ export function AssignAnimalOpModal({
             value={opType}
             onChange={(e) => setOpType(e.target.value as AnimalOpType)}
           >
-            {(postMortem ? ANIMAL_OP_TYPES.filter(k=>k==="sectioning") : ANIMAL_OP_TYPES).map((k) => (
+            {(postMortem ? ANIMAL_OP_TYPES.filter(k=>k==="sectioning" || k==="other") : ANIMAL_OP_TYPES).map((k) => (
               <option key={k} value={k}>
                 {o.types[k]}
               </option>

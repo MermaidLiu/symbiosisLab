@@ -68,7 +68,7 @@ export async function POST(req: NextRequest) {
     } else {
       if (!animal) { error = "not_found"; return; }
       const assigned = animal.technicianUserId === user.id || s.animalOpTasks?.some(t => t.assigneeUserId === user.id && t.status === "scheduled" && t.animalIds.includes(id));
-      if (!manager && animal.claimantUserId !== user.id && !(action === "surgery" && assigned) && !((action === "exit" || action === "transfer" || (action === "edit" && b.field === "entryType")) && canReceiveAnimalOps(user.roles))) { error = "forbidden"; return; }
+      if (!manager && animal.claimantUserId !== user.id && !(action === "surgery" && assigned) && !((action === "exit" || action === "transfer" || (action === "edit" && ["entryType", "displayName", "cageEntryAt"].includes(b.field))) && canReceiveAnimalOps(user.roles))) { error = "forbidden"; return; }
       if (animal.exitedAt || animal.deathAt) { error = "animal_exited"; return; }
       const manualSurgeryExit=action==="exit"&&Boolean(animal.surgeryCompletedAt)&&(animal.entryType==="blank"||(!animal.entryType&&animal.purpose==="blank"));
       if (!manualSurgeryExit && action === "exit" && (animal.animalLock || openOperationForAnimal(s, id))) { error = "animal_locked"; return; }
@@ -78,7 +78,7 @@ export async function POST(req: NextRequest) {
       if(!["qrCode","displayName","ownerUserId","strain","cageEntryAt","cageLabelNote","entryType"].includes(field)){error="invalid_body";return;}
       if(field==="ownerUserId"&&!manager){error="forbidden";return;}
       // 空白鼠可在开始操作后补绑二维码；其余关键字段仍须先闭环。
-      if(field!=="cageLabelNote"&&field!=="qrCode"&&field!=="entryType"&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
+      if(!["cageLabelNote","qrCode","entryType","displayName","cageEntryAt"].includes(field)&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
       const before = field === "ownerUserId" ? animal!.claimantName || "未分配" : String(animal![field as keyof ManagedAnimal] ?? "未填写");
       const fieldLabel: Record<string, string> = { qrCode: "二维码编号", displayName: "小鼠名", ownerUserId: "所属人", strain: "品系", cageEntryAt: "进入日期", cageLabelNote: "备注", entryType: "进入类型" };
       if(field==="qrCode"){

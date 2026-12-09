@@ -1359,7 +1359,7 @@ export function ManagedAnimals({
                 { value: "identified", label: m.genotypeIdentified },
               ]}
             />
-            <FluentInput label="小鼠 ID / 小鼠名" value={filters.animalId} onChange={(e) => setFilters({ ...filters, animalId: e.target.value })} />
+            <FluentInput label="搜索小鼠名称或编号" placeholder="输入小鼠名、ID 或二维码编号" value={filters.animalId} onChange={(e) => {const value=e.target.value;setFilters(prev=>({...prev,animalId:value}));setApplied(prev=>({...prev,animalId:value}));setPage(1);}} />
           </div>
           <div className="mt-4 flex gap-2">
             <FluentButton
@@ -1388,9 +1388,10 @@ export function ManagedAnimals({
           <GlassPanel className="mb-4">
             <div className="flex flex-wrap items-end gap-3">
               <FluentInput
-                label="小鼠 ID / 小鼠名"
+                label="搜索小鼠名称或编号"
+                placeholder="输入小鼠名、ID 或二维码编号"
                 value={filters.animalId}
-                onChange={(e) => setFilters({ ...filters, animalId: e.target.value })}
+                onChange={(e) => {const value=e.target.value;setFilters(prev=>({...prev,animalId:value}));setApplied(prev=>({...prev,animalId:value}));setPage(1);}}
                 className="min-w-[160px] flex-1"
               />
               <FluentButton
