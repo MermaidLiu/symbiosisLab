@@ -1256,7 +1256,7 @@ export function ManagedAnimals({
         if(!window.confirm("将清空全部小鼠、动物申请、任务、实验记录和已占用编号；笼位保留为空，账号、仪器和预约保留。系统会先在服务器备份。确认继续？"))return;
         const confirmation=window.prompt("请输入“清空全部小鼠数据”以确认。此操作会影响所有用户。");
         if(confirmation!=="清空全部小鼠数据")return;
-        try{const response=await fetch("/api/admin/clear-animal-data",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});const data=await response.json();if(!response.ok)throw new Error(data.error||"清理失败");setAnimals([]);setSelected(new Set());window.alert(`已清理 ${data.count} 只小鼠及关联记录。服务器备份：${data.backup}`);window.location.reload();}catch{window.alert("清理失败，请联系服务器管理员检查备份及日志。");}
+        try{const response=await fetch("/api/admin/clear-animal-data",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});const data=await response.json();if(!response.ok)throw new Error(data.error||"unknown");setAnimals([]);setSelected(new Set());window.alert(`已清理 ${data.count} 只小鼠及关联记录。服务器备份：${data.backup}`);window.location.reload();}catch(e){const code=e instanceof Error?e.message:"unknown";const hints:Record<string,string>={forbidden:"权限或网站来源校验失败",unauthorized:"登录已过期，请重新登录",cleanup_or_backup_failed:"服务器备份或写入失败，请联系服务器管理员",confirmation_required:"确认文字不正确"};window.alert(`清理失败：${hints[code]||code}。`);}
       }}>清理全部小鼠测试数据</button></div>}
       {!embedded && (
         <PageHeader

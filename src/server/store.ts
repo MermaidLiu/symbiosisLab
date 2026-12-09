@@ -57,6 +57,7 @@ export interface SessionRecord {
 }
 
 export interface DbStore {
+  animalDataClearedAt?: string;
   users: User[];
   sessions: SessionRecord[];
   instruments: Instrument[];
@@ -373,7 +374,8 @@ function readFromDisk(): DbStore {
     }
     // One-time: upgrade to cage-linked facility board seed when cageId missing
     const hasCageLink = (parsed.managedAnimals ?? []).some((a) => a.cageId);
-    if (!hasCageLink) {
+    const animalDataWasCleared = Boolean(parsed.animalDataClearedAt || parsed.logs?.some(log => log.action === "clear_animal_data"));
+    if (!hasCageLink && !animalDataWasCleared) {
       parsed.managedAnimals = SEED_MANAGED_ANIMALS.map((a) => ({ ...a }));
       parsed.cages = SEED_CAGES.map((c) => ({ ...c }));
       dirty = true;
@@ -458,7 +460,7 @@ function readFromDisk(): DbStore {
     }
     // Seed 吴淑颖 Surgery & Recording mice once
     const wsyUser = parsed.users.find((u) => u.email === "wushuying@lab.edu.cn");
-    if (wsyUser) {
+    if (wsyUser && !animalDataWasCleared) {
       const wsyMice = buildWsySurgeryMice({ id: wsyUser.id, name: wsyUser.name });
       let added = 0;
       for (const mouse of wsyMice) {

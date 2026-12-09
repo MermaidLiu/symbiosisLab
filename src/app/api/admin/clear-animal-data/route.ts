@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
       s.notifications = s.notifications.filter(n => !n.animalId && !n.animalTaskId && !n.operationId && !(n.applicationId && applicationIds.has(n.applicationId)) && !["animal_task", "animal_task_receipt", "animal_death", "experiment_operation"].includes(n.kind || ""));
       s.managedAnimals = []; s.animals = []; s.animalOpTasks = []; s.experimentOperations = [];
       s.animalLifecycleTraces = []; s.animalDayActivities = []; s.retiredAnimalIds = []; s.applications = [];
+      s.animalDataClearedAt = new Date().toISOString();
       s.cages = s.cages.map(c => ({ ...c, occupied: 0, status: "vacant" as const }));
       s.logs = [{ id: uid("log"), userId: user.id, userName: user.name, action: "clear_animal_data", entityType: "animal", details: `清理全部小鼠及相关记录（${count} 只）；备份 ${filename}`, timestamp: new Date().toISOString() }, ...s.logs];
       return { count, backup: filename };
