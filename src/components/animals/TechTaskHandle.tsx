@@ -41,6 +41,7 @@ export function TechTaskHandle() {
   const params = useSearchParams();
   const animalId = (params.get("animalId") || "").trim();
   const operationId = (params.get("operationId") || "").trim();
+  const taskId = (params.get("taskId") || "").trim();
   const { user } = useAuth();
   const allowed = user ? canReceiveAnimalOps(user.roles) : false;
 
@@ -81,14 +82,13 @@ export function TechTaskHandle() {
       setAnimal(data.animal);
       const ops = (data.operations || []) as ExperimentOperation[];
       const tasks = (data.tasks || []) as AnimalOpTask[];
+      const batch = tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled" && item.assigneeUserId === user?.id && (!taskId || item.id === taskId)) || null;
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
-        ops.find((o) => o.status === "open") ||
-        ops.find((o) => o.status === "tech_submitted") ||
-        ops[0] ||
+        (batch && ops.find((o) => o.technicianUserId === batch.assigneeUserId && o.dispatchOpType === batch.opType && o.createdAt >= batch.createdAt && (o.status === "open" || o.status === "tech_submitted"))) ||
+        (!batch && ops.find((o) => o.technicianUserId === user?.id && (o.status === "open" || o.status === "tech_submitted"))) ||
         null;
       setOperation(op);
-      const batch = tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled") || null;
       setTask(batch);
       if (batch && batch.animalIds.length > 1) {
         const entries = await Promise.all(batch.animalIds.map(async (id) => {
@@ -116,7 +116,7 @@ export function TechTaskHandle() {
     } finally {
       setBusy(false);
     }
-  }, [animalId, operationId]);
+  }, [animalId, operationId, taskId, user?.id]);
 
   useEffect(() => {
     void load();
@@ -189,7 +189,8 @@ export function TechTaskHandle() {
       const ops = (data.operations || []) as ExperimentOperation[];
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
-        ops.find((o) => o.status === "open") ||
+        (task && ops.find((o) => o.status === "open" && o.technicianUserId === task.assigneeUserId && o.dispatchOpType === task.opType && o.createdAt >= task.createdAt)) ||
+        ops.find((o) => o.status === "open" && o.technicianUserId === user?.id) ||
         null;
       setOperation(op);
       setVerified(true);
@@ -371,6 +372,7 @@ export function TechTaskHandle() {
                 <p className="text-sm text-amber-800">暂无进行中 Operation；核验通过后可在本页创建并提交。</p>
               )}
               <p className="text-xs text-lab-muted">任务发布时间：{publishedAt ? new Date(publishedAt).toLocaleString("zh-CN") : "—"}</p>
+              {(task?.plannedAssistantNames || task?.assistantNames) && <p className="text-sm text-lab-text">派发时安排的协助人：{task.plannedAssistantNames || task.assistantNames}（实际协助人请在完成时填写）</p>}
             </div>
             <div className="shrink-0 rounded-2xl bg-white/90 p-3 text-center shadow-sm ring-1 ring-black/5">
               {/* eslint-disable-next-line @next/next/no-img-element */}

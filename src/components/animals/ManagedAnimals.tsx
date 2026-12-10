@@ -213,6 +213,11 @@ export function ManagedAnimals({
   const [ageWeeks,setAgeWeeks]=useState("6");
   const [ageUnit,setAgeUnit]=useState("weeks");
   const [enrollStrain,setEnrollStrain]=useState("");
+  const [enrollDate,setEnrollDate]=useState(new Date().toLocaleDateString("en-CA"));
+  const [enrollOwner,setEnrollOwner]=useState("");
+  const [enrollOwners,setEnrollOwners]=useState<{id:string;name:string;email:string}[]>([]);
+  const [enrollNote,setEnrollNote]=useState("");
+  const [enrollQuantity,setEnrollQuantity]=useState("1");
   const [enrollCageCode, setEnrollCageCode] = useState("");
   const [enrollBusy, setEnrollBusy] = useState(false);
   const [enrollMsg, setEnrollMsg] = useState("");
@@ -747,23 +752,25 @@ export function ManagedAnimals({
     setEnrollStrain("");
     setEnrollCageCode("");
     setEnrollMsg("");
+    setEnrollDate(new Date().toLocaleDateString("en-CA"));setEnrollOwner(user?.id||"");setEnrollNote("");setEnrollQuantity("1");
+    void fetch("/api/cage-workflow").then(r=>r.ok?r.json():Promise.reject()).then(data=>setEnrollOwners(data.owners||[])).catch(()=>setEnrollOwners([]));
     setEnrollOpen(true);
   }
 
   async function submitManualEnroll() {
     const cageCode = enrollCageCode.trim();
-    if (!cageCode) {
+    if (!cageCode && entryType !== "blank") {
       setEnrollMsg("请输入小鼠二维码下方的编号，例如 ML0001");
       return;
     }
     setEnrollBusy(true);
     setEnrollMsg("");
     try {
-      const res = await fetch("/api/animal-lifecycle", {
+      const res = await fetch("/api/cage-workflow", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "enroll_from_cage", entryType,entryTypeOther,housingType,ageWeeks:ageUnit==="days"?Number(ageWeeks)/7:Number(ageWeeks),ageDays:ageUnit==="days"?Number(ageWeeks):undefined,cageCode, customId, cageNumber:enrollCageNumber, strain:enrollStrain, entryDate:new Date().toLocaleDateString("en-CA") }),
+        body: JSON.stringify({ action:"enroll", entryType,entryTypeOther,housingType,ageWeeks:ageUnit==="days"?Number(ageWeeks)/7:Number(ageWeeks),ageDays:ageUnit==="days"?Number(ageWeeks):undefined,qrCode:cageCode,id:customId,cageNumber:enrollCageNumber,strain:enrollStrain,entryDate:enrollDate,ownerUserId:enrollOwner||user?.id,note:enrollNote,quantity:Number(enrollQuantity) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -874,7 +881,7 @@ export function ManagedAnimals({
       setForceOpen(false);
       setForceIds([]);
       setSelected(new Set());
-      showToast("强制终止申请已发送，等待负责人确认后解锁");
+      showToast("任务已强制终止，已通知负责人知晓");
     } catch (e) {
       showToast(e instanceof Error ? e.message : m.forceHandleFail);
     } finally {
@@ -1256,7 +1263,7 @@ export function ManagedAnimals({
         if(!window.confirm("将清空全部小鼠、动物申请、任务、实验记录和已占用编号；笼位保留为空，账号、仪器和预约保留。系统会先在服务器备份。确认继续？"))return;
         const confirmation=window.prompt("请输入“清空全部小鼠数据”以确认。此操作会影响所有用户。");
         if(confirmation!=="清空全部小鼠数据")return;
-        try{const response=await fetch("/api/admin/clear-animal-data",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});const data=await response.json();if(!response.ok)throw new Error(data.error||"unknown");setAnimals([]);setSelected(new Set());window.alert(`已清理 ${data.count} 只小鼠及关联记录。服务器备份：${data.backup}`);window.location.reload();}catch(e){const code=e instanceof Error?e.message:"unknown";const hints:Record<string,string>={forbidden:"权限或网站来源校验失败",unauthorized:"登录已过期，请重新登录",cleanup_or_backup_failed:"服务器备份或写入失败，请联系服务器管理员",confirmation_required:"确认文字不正确"};window.alert(`清理失败：${hints[code]||code}。`);}
+        try{const response=await fetch("/api/admin/clear-animal-data",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({confirmation})});const data=await response.json();if(!response.ok)throw new Error(data.error||"unknown");setAnimals([]);setSelected(new Set());window.alert(`已清理 ${data.count} 只小鼠及关联记录。服务器备份：${data.backup}`);window.location.reload();}catch(e){const code=e instanceof Error?e.message:"unknown";const hints:Record<string,string>={forbidden:"权限或网站来源校验失败",admin_required:"当前账号不是总管理员",origin_rejected:"网站来源校验失败，请联系部署人员检查代理配置",unauthorized:"登录已过期，请重新登录",cleanup_or_backup_failed:"服务器备份或写入失败，请联系服务器管理员",confirmation_required:"确认文字不正确"};window.alert(`清理失败：${hints[code]||code}。`);}
       }}>清理全部小鼠测试数据</button></div>}
       {!embedded && (
         <PageHeader
@@ -2072,6 +2079,10 @@ export function ManagedAnimals({
               />
               <label>小鼠名<input className="block w-full rounded border p-2" value={customId} onChange={e=>setCustomId(e.target.value)} placeholder="TJ001" /></label>
               <label>笼位<input className="block w-full rounded border p-2" value={enrollCageNumber} onChange={e=>setEnrollCageNumber(e.target.value)} placeholder="1A1" /></label>
+              <label>进入日期<input type="date" className="block w-full rounded border p-2" value={enrollDate} onChange={e=>setEnrollDate(e.target.value)} /></label>
+              <label>所属人<select className="block w-full rounded border p-2" value={enrollOwner||user?.id||""} disabled={!canManageAnimals(user?.roles||[])} onChange={e=>setEnrollOwner(e.target.value)}>{enrollOwners.length ? enrollOwners.map(owner=><option key={owner.id} value={owner.id}>{owner.name} · {owner.email}</option>) : <option value={user?.id||""}>{user?.name||"当前用户"}</option>}</select></label>
+              <label>本次进入数量<input type="number" min="1" max="7" className="block w-full rounded border p-2" value={enrollQuantity} onChange={e=>setEnrollQuantity(e.target.value)} /></label>
+              <label>备注<input className="block w-full rounded border p-2" value={enrollNote} onChange={e=>setEnrollNote(e.target.value)} /></label>
               <label>进入类型<select className="block rounded border p-2" value={entryType} onChange={e=>setEntryType(e.target.value)}>{ENTRY_TYPES.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>{entryType==="other"&&<label>其他类型<input required className="block rounded border p-2" value={entryTypeOther} onChange={e=>setEntryTypeOther(e.target.value)} placeholder="请填写具体类型"/></label>}<label>同笼饲养情况<select className="block rounded border p-2" value={housingType} onChange={e=>setHousingType(e.target.value as HousingType)}>{HOUSING_TYPES.map(type=><option key={type} value={type}>{HOUSING_LABELS[type]}</option>)}</select></label><label className="min-w-[230px]">年龄（可自行输入）<div className="mt-1 grid grid-cols-[minmax(110px,1fr)_auto] gap-2"><input required className="min-w-0 rounded border p-2" type="number" min="0" max={ageUnit==="days"?1400:200} step={ageUnit==="days"?1:0.5} placeholder="填写数字" value={ageWeeks} onChange={e=>setAgeWeeks(e.target.value)}/><select aria-label="年龄单位" className="rounded border p-2" value={ageUnit} onChange={e=>{setAgeUnit(e.target.value);setAgeWeeks("");}}><option value="weeks">周龄</option><option value="days">天龄</option></select></div></label>
               <StrainField value={enrollStrain} onChange={setEnrollStrain}/>
               <FluentButton disabled={enrollBusy || !customId.trim() || !enrollStrain.trim()} onClick={() => void submitManualEnroll()}>
@@ -2175,7 +2186,7 @@ export function ManagedAnimals({
             checked={true}
             disabled
           />
-          <span>申请终止关联任务（需负责人确认）</span>
+          <span>终止关联任务并通知负责人知晓</span>
         </label>
       </FluentModal>
     </div>

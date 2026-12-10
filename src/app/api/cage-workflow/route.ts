@@ -28,6 +28,31 @@ export async function POST(req: NextRequest) {
   const id = String(b.id || "").trim();
   const number = String(b.cageNumber || "").trim().toUpperCase();
   const reason = String(b.reason || "").trim().slice(0, 200);
+  if (action === "transfer_batch") {
+    const ids = Array.isArray(b.animalIds) ? [...new Set<string>(b.animalIds.map((x: unknown)=>String(x).trim()).filter(Boolean))] : [];
+    if (!ids.length || !isCageNumber(number) || !reason) return jsonError("invalid_body",400);
+    let failure=""; let moved=0;
+    await mutateStore(s=>{
+      const selected=ids.map(id=>s.managedAnimals.find(a=>a.id===id));
+      if(selected.some(a=>!a || a.exitedAt || a.deathAt || a.status==="deceased")){failure="animal_exited";return;}
+      const mice=selected as ManagedAnimal[];
+      if(mice.some(a=>!manager&&!canReceiveAnimalOps(user.roles)&&a.claimantUserId!==user.id)){failure="forbidden";return;}
+      const targetRack=buildCageLayout(s.cages).find(r=>r.rows.some(row=>row.cells.some(c=>c.number===number)));
+      const target=targetRack?.rows.flatMap(row=>row.cells).find(c=>c.number===number);
+      if(!targetRack||!target){failure="invalid_cage";return;}
+      const sourceIds=new Set(ids);
+      let cage=s.cages.find(c=>c.id===target.cageId);
+      const residents=s.managedAnimals.filter(a=>!sourceIds.has(a.id)&&!a.exitedAt&&!a.deathAt&&a.status!=="deceased"&&((!!cage&&a.cageId===cage.id)||a.cageLocation===number));
+      const capacityError=housingError([...residents,...mice]);if(capacityError){failure=capacityError;return;}
+      if(!cage){cage={id:"c-"+number.toLowerCase(),number,rack:targetRack.rack,strain:mice[0].strain,cageType:"standard",capacity:5,occupied:0,status:"vacant"};s.cages.push(cage);}
+      const now=new Date().toISOString();
+      for(const animal of mice){const from=animal.cageLocation;if(from===number)continue;animal.cageId=cage.id;animal.cageLocation=number;moved++;const details=`转移笼位：${animal.displayName||animal.id}，${from} → ${number}；原因：${reason}`;appendLifecycleTrace(s,{animalId:animal.id,timestamp:now,action:"cage_transfer",userId:user.id,userName:user.name,details});const recipients=s.users.filter(u=>canManageAnimals(u.roles)||u.id===animal.claimantUserId||u.id===animal.technicianUserId).map(u=>u.id);pushNotificationToUsers(s,[...new Set(recipients)],{title:"笼位变动",titleEn:"Cage change",message:`${user.name}：${details}`,messageEn:`${animal.id}: transferred`,link:"/animals/managed",animalId:animal.id});}
+      for(const c of s.cages)c.occupied=s.managedAnimals.filter(a=>a.cageId===c.id&&!a.exitedAt&&!a.deathAt&&a.status!=="deceased").length;
+    });
+    if(failure)return jsonError(failure,failure==="forbidden"?403:409);
+    await appendAuditLog({userId:user.id,userName:user.name,action:"cage_transfer",entityType:"animal",details:`批量转移 ${moved} 只至 ${number}；原因：${reason}`,entityId:ids.join(",")});
+    return jsonOk({moved});
+  }
   if (!["enroll", "transfer", "exit", "notes", "surgery", "edit"].includes(action) || !id) return jsonError("invalid_body", 400);
   if ((action === "enroll" || action === "transfer") && !isCageNumber(number)) return jsonError("invalid_cage", 400);
   if ((action === "transfer" || action === "exit") && !reason) return jsonError("reason_required", 400);

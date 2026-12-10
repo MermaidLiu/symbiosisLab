@@ -8,11 +8,16 @@ import { mutateStore, uid } from "@/server/store";
 export async function POST(req: NextRequest) {
   const user = await getCurrentUser();
   if (!user) return jsonError("unauthorized", 401);
-  if (!user.roles.includes("super_admin")) return jsonError("forbidden", 403);
+  if (!user.roles.includes("super_admin")) return jsonError("admin_required", 403);
   const origin = req.headers.get("origin");
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-  try { if (!origin || !host || new URL(origin).host !== host) return jsonError("forbidden", 403); }
-  catch { return jsonError("forbidden", 403); }
+  try {
+    if (!origin || req.headers.get("sec-fetch-site") === "cross-site") return jsonError("origin_rejected", 403);
+    const parsed = new URL(origin);
+    const publicOrigins = new Set(["https://www.dailab.online", "https://dailab.online"]);
+    const forwardedHosts = (host || "").split(",").map(value => value.trim().toLowerCase());
+    if (!publicOrigins.has(parsed.origin) && !forwardedHosts.includes(parsed.host.toLowerCase())) return jsonError("origin_rejected", 403);
+  } catch { return jsonError("origin_rejected", 403); }
   const body = await req.json().catch(() => ({}));
   if (body.confirmation !== "清空全部小鼠数据") return jsonError("confirmation_required", 400);
   try {

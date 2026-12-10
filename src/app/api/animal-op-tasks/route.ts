@@ -148,7 +148,7 @@ export async function POST(req: NextRequest) {
   const task: AnimalOpTask = {
     id: uid("aot"),
     remainingSteps,
-    assistantNames: String(body.assistantNames || "").trim().slice(0,500),
+    plannedAssistantNames: String(body.assistantNames || "").trim().slice(0,500),
     animalIds: targetIds,
     opType: opTypeRaw,
     note,
@@ -215,6 +215,7 @@ export async function POST(req: NextRequest) {
     }
 
     const needScan = createdOps.length > 0;
+    if (!needScan) for (const aid of targetIds) appendLifecycleTrace(s, {animalId:aid,timestamp:now,action:"animal_task_assigned",userId:user.id,userName:displayName(user),details:`派发「${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}」给 ${displayName(assignee)}${note ? `；任务说明：${note}` : ""}`});
     const firstId = createdOps[0] || animalIds[0];
     s.notifications.unshift({
       id: uid("ntf"),
@@ -222,8 +223,8 @@ export async function POST(req: NextRequest) {
       title: needScan ? `新的${OP_TYPE_TITLE[opTypeRaw] || "实验"}处理任务（需扫码）` : `新的动物操作任务：${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}`,
       titleEn: needScan ? "New experiment task (scan required)" : "New animal operation task",
       message: needScan
-        ? `${displayName(user)} 派发 ${createdOps.length} 只小鼠：请打开通知进入处理页，扫小程序码与笼码后拍照提交。`
-        : `${displayName(user)} 指派你执行「${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}」：${targetIds.join("、")}${note ? `；任务说明：${note}` : ""}`,
+        ? `${displayName(user)} 派发 ${createdOps.length} 只小鼠：请打开通知进入处理页，扫小程序码与笼码后拍照提交。${task.plannedAssistantNames ? ` 计划协助人：${task.plannedAssistantNames}。` : ""}`
+        : `${displayName(user)} 指派你执行「${OP_TYPE_TITLE[opTypeRaw] || opTypeRaw}」：${targetIds.join("、")}${note ? `；任务说明：${note}` : ""}${task.plannedAssistantNames ? `；计划协助人：${task.plannedAssistantNames}` : ""}`,
       messageEn: needScan
         ? `${displayName(user)} assigned ${createdOps.length} mouse(es). Open handle page, scan QR codes, upload photos.`
         : `${displayName(user)} assigned you an animal op on ${targetIds.length} mouse(es)`,
@@ -409,26 +410,22 @@ export async function PATCH(req: NextRequest) {
       if(task.status!=="scheduled"){fail="invalid_state";return;}
       if(action === "force_terminate") {
         if(!canManageAnimals(user.roles) && !canReceiveAnimalOps(user.roles)){fail="forbidden";return;}
-        if(task.forceRequest){fail="already_requested";return;}
-        const requiredUserIds=[...new Set(task.animalIds.map(aid=>findAnimal(s,aid)?.claimantUserId).filter((id):id is string=>Boolean(id)))];
-        if(!requiredUserIds.length) requiredUserIds.push(task.createdByUserId);
-        task.forceRequest={reason,requestedBy:user.id,requestedByName:displayName(user),requestedAt:new Date().toISOString(),requiredUserIds,approvedUserIds:[]};
-        pushNotificationToUsers(s,requiredUserIds,{title:"强制终止任务待确认",titleEn:"Confirm forced termination",message:`${displayName(user)} 申请强制终止「${OP_TYPE_TITLE[task.opType] || task.opType}」（${task.animalIds.join("、")}），原因：${reason}。请打开详情确认。`,messageEn:"A forced termination requires your confirmation.",link:`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0])}&taskId=${encodeURIComponent(task.id)}`,animalId:task.animalIds[0]});
-        stopped={...task}; return;
+        task.forceRequest={reason,requestedBy:user.id,requestedByName:displayName(user),requestedAt:new Date().toISOString(),requiredUserIds:[],approvedUserIds:[]};
       }
-      if(!task.forceRequest || !task.forceRequest.requiredUserIds.includes(user.id)){fail="forbidden";return;}
-      if(!task.forceRequest.approvedUserIds.includes(user.id)) task.forceRequest.approvedUserIds.push(user.id);
-      if(!task.forceRequest.requiredUserIds.every(id=>task.forceRequest!.approvedUserIds.includes(id))){stopped={...task};return;}
+      if(action === "confirm_force_terminate" && (!task.forceRequest || !task.forceRequest.requiredUserIds.includes(user.id))){fail="forbidden";return;}
+      if(action === "confirm_force_terminate" && task.forceRequest && !task.forceRequest.approvedUserIds.includes(user.id)) task.forceRequest.approvedUserIds.push(user.id);
+      if(action === "confirm_force_terminate" && task.forceRequest && !task.forceRequest.requiredUserIds.every(id=>task.forceRequest!.approvedUserIds.includes(id))){stopped={...task};return;}
+      if(!task.forceRequest){fail="invalid_state";return;}
       const confirmedReason=task.forceRequest.reason;
       const now=new Date().toISOString();
-      task.status="cancelled"; task.completedAt=now; task.receiptNote=`负责人确认强制终止：${confirmedReason}`;
+      task.status="cancelled"; task.completedAt=now; task.receiptNote=`技术员强制终止：${confirmedReason}`;
       for(const aid of task.animalIds){
         for(const op of s.experimentOperations||[]){if(op.animalId===aid && (op.status==="open"||op.status==="tech_submitted")){op.status="force_closed";op.closedAt=now;op.updatedAt=now;op.forceClosedBy=user.id;op.forceClosedByName=displayName(user);op.forceCloseReason=confirmedReason;}}
         const animal=findAnimal(s,aid); if(animal){finalizeRegistrationAfterClose(animal);animal.technicianUserId=undefined;animal.technicianName=undefined;animal.lastOpBackfill=false;appendLifecycleTrace(s,{animalId:aid,timestamp:now,action:"task_force_terminated",userId:user.id,userName:displayName(user),details:`负责人确认强制终止：${confirmedReason}`});}
       }
       s.notifications=s.notifications.map(n=>n.animalTaskId===task.id?{...n,read:true,handled:true}:n);
       const recipients=[...new Set([task.createdByUserId,...task.animalIds.map(aid=>findAnimal(s,aid)?.claimantUserId).filter((id):id is string=>Boolean(id))])];
-      pushNotificationToUsers(s,[...new Set([...recipients,task.forceRequest.requestedBy])],{title:"负责人已确认强制终止",titleEn:"Forced termination confirmed",message:`「${OP_TYPE_TITLE[task.opType] || task.opType}」已确认终止，原因：${confirmedReason}。`,messageEn:"The forced termination was confirmed.",link:`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0])}`,animalId:task.animalIds[0]});
+      pushNotificationToUsers(s,[...new Set([...recipients,task.forceRequest.requestedBy])],{title:"任务已强制闭环，请知晓",titleEn:"Task forcibly closed",message:`${displayName(user)} 已强制终止「${OP_TYPE_TITLE[task.opType] || task.opType}」，原因：${confirmedReason}。请知晓。`,messageEn:"The task was forcibly closed.",link:`/animals/lifecycle?animalId=${encodeURIComponent(task.animalIds[0])}`,animalId:task.animalIds[0]});
       stopped={...task};
     });
     if(fail) return jsonError(fail,fail==="forbidden"?403:fail==="invalid_state"?409:404);
@@ -513,6 +510,7 @@ export async function PATCH(req: NextRequest) {
 
     s.animalOpTasks[idx] = next;
     updated = next;
+    if (becameDone) for (const aid of next.animalIds) appendLifecycleTrace(s,{animalId:aid,timestamp:now,action:"animal_task_completed",userId:user.id,userName:displayName(user),details:`完成「${OP_TYPE_TITLE[next.opType] || next.opType}」${next.note ? `；任务说明：${next.note}` : ""}${next.receiptNote ? `；处理说明：${next.receiptNote}` : ""}`});
     if (becameDone) advanceAnimalTask(s, next, now);
 
     // Student receipt + red-dot notification when staff completes the task

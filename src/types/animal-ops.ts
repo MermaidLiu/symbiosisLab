@@ -42,6 +42,7 @@ export const URGENCY_COLORS: Record<AnimalOpUrgency, string> = {
 };
 
 export interface AnimalOpTask {
+  plannedAssistantNames?: string;
   forceRequest?: { reason: string; requestedBy: string; requestedByName: string; requestedAt: string; requiredUserIds: string[]; approvedUserIds: string[] };
   resultImageUrls?: string[];
   isWaiting?: boolean;

@@ -230,7 +230,7 @@ export function AnimalLifecycleHub() {
   const isTech = user ? isAnimalExperimentTechnician(user.roles) : false;
   const isSupervisor = user ? canSuperviseAnimalFacility(user.roles) : false;
   const requestedTaskId = params.get("taskId");
-  const activeSimpleTask = taskRecords.find(task => task.status === "scheduled" && (!requestedTaskId || task.id === requestedTaskId));
+  const activeSimpleTask = taskRecords.find(task => task.status === "scheduled" && (!requestedTaskId || task.id === requestedTaskId)) || taskRecords.find(task => task.status === "scheduled" && task.assigneeUserId === user?.id);
 
   const load = useCallback(async () => {
     setError("");
@@ -578,8 +578,9 @@ export function AnimalLifecycleHub() {
           <GlassPanel className="mb-4">
             {activeSimpleTask ? (
               <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-3">
-                <p className="font-semibold text-thu">待处理任务：{({fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死",perfusion:"灌流",ephys:"光标记"} as Record<string,string>)[activeSimpleTask.opType] || activeSimpleTask.opType}</p>
+                <p className="font-semibold text-thu">待处理任务：{({fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死",perfusion:"灌流",ephys:"光标记",other:"其他",sectioning:"切片"} as Record<string,string>)[activeSimpleTask.opType] || activeSimpleTask.opType}</p>
                 <p className="mt-1 text-xs text-lab-muted">小鼠 {activeSimpleTask.animalIds.join("、")} · 派发人 {activeSimpleTask.createdByName}{activeSimpleTask.note ? ` · ${activeSimpleTask.note}` : ""}</p>
+                {(activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames) && <p className="mt-1 text-sm">派发时安排的协助人：{activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames}（实际协助人请在完成时填写）</p>}
                 {activeSimpleTask.forceRequest && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{activeSimpleTask.forceRequest.requestedByName} 申请强制终止，原因：{activeSimpleTask.forceRequest.reason}。{activeSimpleTask.forceRequest.requiredUserIds.includes(user.id) && !activeSimpleTask.forceRequest.approvedUserIds.includes(user.id) && <FluentButton disabled={busy} onClick={()=>void confirmForcedTermination(activeSimpleTask)}>确认强制终止</FluentButton>}</div>}
                 {(activeSimpleTask.assigneeUserId===user.id || isSupervisor) ? <div className="mt-3 flex gap-2"><FluentButton disabled={busy} onClick={()=>void finishSimpleTask(activeSimpleTask)}>确认完成</FluentButton><FluentButton variant="outline" disabled={busy || !!activeSimpleTask.forceRequest} onClick={()=>void terminateSimpleTask(activeSimpleTask)}>申请强制终止任务</FluentButton></div> : <p className="mt-2 text-xs text-lab-muted">任务进行中。</p>}
               </div>
@@ -833,6 +834,7 @@ export function AnimalLifecycleHub() {
               )}
             </div>
 
+            {taskRecords.filter(task=>task.status === "done").length > 0 && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">已完成的派发任务</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>task.status === "done").map(task=><li key={task.id} className="rounded bg-white/50 p-2">{task.completedAt?.slice(0,19).replace("T"," ") || "时间未记录"} · {({sectioning:"切片",other:"其他",perfusion:"灌流取材",surgery:"手术",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水"} as Record<string,string>)[task.opType] || task.opType} · {task.assigneeName}{task.note ? ` · ${task.note}` : ""}{task.receiptNote ? ` · ${task.receiptNote}` : ""}</li>)}</ul></div>}
             {traces.length ? (
               <div className="mt-4 border-t border-white/40 pt-3">
                 <h4 className="mb-2 text-sm font-semibold">操作日志</h4>
