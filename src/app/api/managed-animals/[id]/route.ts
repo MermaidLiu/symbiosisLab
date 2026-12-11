@@ -1,4 +1,4 @@
-import { pushNotificationToUsers } from "@/server/notify";
+import { cageChangeRecipientIds, pushNotificationToUsers } from "@/server/notify";
 import { NextRequest } from "next/server";
 import { getCurrentUser, jsonError, jsonOk } from "@/server/auth";
 import { getStore, mutateStore, uid } from "@/server/store";
@@ -220,7 +220,7 @@ export async function PATCH(
       next.cageId = undefined; next.cageLocation = "已退出";
     }
     if (cur.cageId !== next.cageId || (cur.status !== next.status && next.status === "deceased")) {
-      const recipients=s.users.filter(u=>canManageAnimals(u.roles)||u.id===next.claimantUserId||u.id===cur.claimantUserId||u.id===next.technicianUserId).map(u=>u.id);
+      const recipients=cageChangeRecipientIds(s,next.claimantUserId);
       pushNotificationToUsers(s,[...new Set(recipients)],{title:"笼位变动",titleEn:"Cage change",message:id+"："+cur.cageLocation+" → "+next.cageLocation,messageEn:"Cage changed: "+id,link:"/animals/managed",animalId:id});
     }
     s.managedAnimals[idx] = next;

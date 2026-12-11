@@ -51,6 +51,7 @@ export const ANIMAL_REGISTRATION_STATUSES: AnimalRegistrationStatus[] = [
  */
 export interface ExperimentOperation {
   dispatchOpType?: string;
+  animalTaskId?: string;
   assistantNames?: string;
   id: string;
   animalId: string;

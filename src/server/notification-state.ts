@@ -13,6 +13,8 @@ export function notificationState(n: AppNotification, store: DbStore): AppNotifi
     if (o.studentUserId === n.userId) return o.status === "tech_submitted";
     return o.status === "open" || o.studentFileSeen === false;
   };
+  // 学生收到的是完成回执：闭环完成不代表学生已经读过通知。
+  if (n.kind === "experiment_operation" && op && op.studentUserId === n.userId && op.status === "closed") return n;
   if (n.kind === "experiment_operation" && op) pending = operationPending(op);
   else if (task && n.kind !== "animal_task_receipt") {
     pending = task.status === "scheduled";

@@ -64,6 +64,11 @@ export function TechTaskHandle() {
   const [uploading, setUploading] = useState(false);
   const [editingSubmission, setEditingSubmission] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const draftKey = user?.id && animalId ? `animal-task-draft:${user.id}:${animalId}:${task?.id || taskId || operationId || "current"}` : "";
+  function saveDraft() {
+    if(!draftKey || !operation || operation.status !== "open") return true;
+    try { sessionStorage.setItem(draftKey,JSON.stringify({expKind,expTitle,assistantNames,resultNote,dataTransferred,photoUrls})); return true; } catch { setError("草稿无法缓存，请先提交当前小鼠后再切换。"); return false; }
+  }
 
   const load = useCallback(async () => {
     if (!animalId) {
@@ -85,7 +90,7 @@ export function TechTaskHandle() {
       const batch = tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled" && item.assigneeUserId === user?.id && (!taskId || item.id === taskId)) || null;
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
-        (batch && ops.find((o) => o.technicianUserId === batch.assigneeUserId && o.dispatchOpType === batch.opType && o.createdAt >= batch.createdAt && (o.status === "open" || o.status === "tech_submitted"))) ||
+        (batch && ops.find((o) => (o.animalTaskId === batch.id || (!o.animalTaskId && o.technicianUserId === batch.assigneeUserId && o.dispatchOpType === batch.opType && o.createdAt >= batch.createdAt)) && (o.status === "open" || o.status === "tech_submitted"))) ||
         (!batch && ops.find((o) => o.technicianUserId === user?.id && (o.status === "open" || o.status === "tech_submitted"))) ||
         null;
       setOperation(op);
@@ -96,15 +101,17 @@ export function TechTaskHandle() {
             const response = await fetch(`/api/animal-lifecycle?animalId=${encodeURIComponent(id)}`, { credentials: "same-origin" });
             if (!response.ok) throw new Error();
             const item = await response.json();
-            const relevant = (item.operations as ExperimentOperation[]).find(o => o.dispatchOpType === batch.opType && o.technicianUserId === batch.assigneeUserId && o.createdAt >= batch.createdAt);
+            const relevant = (item.operations as ExperimentOperation[]).find(o => o.animalTaskId === batch.id || (!o.animalTaskId && o.dispatchOpType === batch.opType && o.technicianUserId === batch.assigneeUserId && o.createdAt >= batch.createdAt));
             return { id, name: item.animal?.displayName || id, status: relevant ? OP_STATUS[relevant.status] || relevant.status : "待处理" };
           } catch { return { id, name: id, status: "状态暂不可用" }; }
         }));
         setBatchAnimals(entries);
       } else setBatchAnimals([]);
       if (op) {
-        setExpKind(op.kind);
-        setExpTitle(op.title || KIND_LABEL[op.kind]);
+        let draft: {expKind?:ExperimentKind;expTitle?:string;assistantNames?:string;resultNote?:string;dataTransferred?:boolean|null;photoUrls?:string[]} | null = null;
+        try { const key=user?.id ? `animal-task-draft:${user.id}:${animalId}:${batch?.id || taskId || operationId || "current"}` : "";const raw=key ? sessionStorage.getItem(key) : null; if(raw)draft=JSON.parse(raw); } catch { /* 无可用草稿时使用默认值 */ }
+        setExpKind(draft?.expKind || op.kind);setExpTitle(draft?.expTitle ?? op.title ?? KIND_LABEL[op.kind]);
+        setAssistantNames(draft?.assistantNames || "");setResultNote(draft?.resultNote || "");setDataTransferred(draft?.dataTransferred ?? null);setPhotoUrls(Array.isArray(draft?.photoUrls)?draft.photoUrls:[]);
       }
       if (op?.status === "tech_submitted" || op?.status === "closed") {
         setVerified(true);
@@ -121,14 +128,6 @@ export function TechTaskHandle() {
   useEffect(() => {
     void load();
   }, [load]);
-
-  // 每个任务都必须从空白表单开始，避免上一个任务的照片或选项被继承。
-  useEffect(() => {
-    setPhotoUrls([]);
-    setAssistantNames("");
-    setResultNote("");
-    setDataTransferred(null);
-  }, [operation?.id, animalId]);
 
   useEffect(() => {
     setVerified(false);
@@ -189,8 +188,8 @@ export function TechTaskHandle() {
       const ops = (data.operations || []) as ExperimentOperation[];
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
-        (task && ops.find((o) => o.status === "open" && o.technicianUserId === task.assigneeUserId && o.dispatchOpType === task.opType && o.createdAt >= task.createdAt)) ||
-        ops.find((o) => o.status === "open" && o.technicianUserId === user?.id) ||
+        (task && ops.find((o) => o.status === "open" && (o.animalTaskId === task.id || (!o.animalTaskId && o.technicianUserId === task.assigneeUserId && o.dispatchOpType === task.opType && o.createdAt >= task.createdAt)))) ||
+        (!task && ops.find((o) => o.status === "open" && o.technicianUserId === user?.id)) ||
         null;
       setOperation(op);
       setVerified(true);
@@ -251,6 +250,7 @@ export function TechTaskHandle() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           animalId,
+          taskId: task?.id || taskId || undefined,
           kind: expKind,
           title: expTitle.trim() || KIND_LABEL[expKind],
         }),
@@ -261,6 +261,7 @@ export function TechTaskHandle() {
         return null;
       }
       setOperation(data.operation);
+      if(draftKey)sessionStorage.removeItem(draftKey);
       return data.operation as ExperimentOperation;
     } catch {
       setError("创建任务失败");
@@ -337,7 +338,7 @@ export function TechTaskHandle() {
           </FluentButton>
         }
       />
-      {batchAnimals.length > 1 && <GlassPanel className="mx-6 mt-4"><h2 className="font-semibold text-thu">本次任务 · {batchAnimals.length} 只小鼠</h2><p className="mt-1 text-xs text-lab-muted">请选择小鼠，逐只核验并提交处理结果。</p><div className="mt-3 flex flex-wrap gap-2">{batchAnimals.map(item => <Link key={item.id} href={`/animals/task-handle?animalId=${encodeURIComponent(item.id)}`} className={`rounded-lg border px-3 py-2 text-sm ${item.id === animalId ? "border-purple-600 bg-purple-50 text-purple-900" : "border-slate-200 bg-white"}`}>{item.name}{item.name !== item.id ? `（${item.id}）` : ""} · {item.status}</Link>)}</div></GlassPanel>}
+      {batchAnimals.length > 1 && <GlassPanel className="mx-6 mt-4"><h2 className="font-semibold text-thu">本次任务 · {batchAnimals.length} 只小鼠</h2><p className="mt-1 text-xs text-lab-muted">请选择小鼠，逐只核验并提交处理结果；切换时暂存当前草稿。</p><div className="mt-3 flex flex-wrap gap-2">{batchAnimals.map(item => <Link key={item.id} href={`/animals/task-handle?animalId=${encodeURIComponent(item.id)}${task?.id ? `&taskId=${encodeURIComponent(task.id)}` : ""}`} onClick={e=>{if(uploading || !saveDraft())e.preventDefault();}} className={`rounded-lg border px-3 py-2 text-sm ${item.id === animalId ? "border-purple-600 bg-purple-50 text-purple-900" : "border-slate-200 bg-white"}`}>{item.name}{item.name !== item.id ? `（${item.id}）` : ""} · {item.status}</Link>)}</div></GlassPanel>}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-24 md:p-6">
         {error ? (
           <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
@@ -501,7 +502,7 @@ export function TechTaskHandle() {
           )}
         </GlassPanel>
 
-        {animal && <SurgeryRecord key={animal.id} animalId={animal.id} initialLocation={animal.surgeryLocation} initialPhotos={animal.surgeryImageUrls} />}
+        {animal && <SurgeryRecord key={animal.id} animalId={animal.id} draftScope={user?.id || ""} initialLocation={animal.surgeryLocation} initialPhotos={animal.surgeryImageUrls} />}
         <div className="flex flex-wrap gap-2">
           <Link href="/">
             <FluentButton variant="outline" size="sm">

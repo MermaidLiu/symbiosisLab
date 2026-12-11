@@ -79,6 +79,7 @@ export async function POST(req: NextRequest) {
       : "other";
   const title = String(body.title ?? "").trim() || "实验操作";
   const assigneeId = String(body.technicianUserId ?? "").trim();
+  const taskId = String(body.taskId ?? "").trim();
 
   if (!animalId) return jsonError("invalid_body", 400);
 
@@ -108,7 +109,9 @@ export async function POST(req: NextRequest) {
     return jsonError("forbidden", 403);
   }
 
-  const block = assertCanCreateOperation(animal, store);
+  const task = taskId ? (store.animalOpTasks || []).find(t => t.id === taskId && t.status === "scheduled" && t.assigneeUserId === user.id && t.animalIds.includes(animalId)) : undefined;
+  if (taskId && !task) return jsonError("forbidden", 403);
+  const block = assertCanCreateOperation(animal, store, Boolean(task));
   if (block) return jsonError(block, 409);
 
   const now = new Date().toISOString();
@@ -116,6 +119,8 @@ export async function POST(req: NextRequest) {
     id: uid("exp"),
     animalId,
     status: "open",
+    animalTaskId: task?.id,
+    dispatchOpType: task?.opType,
     kind,
     title,
     technicianUserId: tech.id,
@@ -127,10 +132,14 @@ export async function POST(req: NextRequest) {
     updatedAt: now,
   };
 
+  let existing: ExperimentOperation | undefined;
   await mutateStore((s) => {
     const a = findAnimal(s, animalId);
     if (!a) return;
-    if (assertCanCreateOperation(a, s)) return;
+    const assigned = taskId ? (s.animalOpTasks || []).find(t => t.id === taskId && t.status === "scheduled" && t.assigneeUserId === user.id && t.animalIds.includes(animalId)) : undefined;
+    if (taskId && !assigned) return;
+    if (assigned) existing = (s.experimentOperations || []).find(o => o.animalId === animalId && (o.animalTaskId === assigned.id || (!o.animalTaskId && o.technicianUserId === assigned.assigneeUserId && o.dispatchOpType === assigned.opType && o.createdAt >= assigned.createdAt)));
+    if (existing || assertCanCreateOperation(a, s, Boolean(assigned))) return;
     s.experimentOperations = [op, ...(s.experimentOperations ?? [])];
     setRegistrationStatus(a, "in_experiment");
     a.technicianUserId = tech.id;
@@ -157,6 +166,7 @@ export async function POST(req: NextRequest) {
     });
   });
 
+  if (existing) return jsonOk({operation:existing});
   if (!getStore().experimentOperations?.some((x) => x.id === op.id)) {
     return jsonError("create_failed", 500);
   }
@@ -256,7 +266,7 @@ export async function PATCH(req: NextRequest) {
           animal.cageId = undefined;
           animal.cageLocation = "已退出";
         }
-        finalizeRegistrationAfterClose(animal);
+        if (!(s.experimentOperations || []).some(other => other.id !== op.id && other.animalId === op.animalId && (other.status === "open" || other.status === "tech_submitted"))) finalizeRegistrationAfterClose(animal);
         completeScheduledTasksAfterExperimentClose(s, op.animalId, op.dispatchOpType === "perfusion" ? "灌流已完成，已退出笼位" : "手术已完成，无需填写 NAS 路径", now, op.backfill);
       }
     } else if (action === "student_return") {
@@ -292,7 +302,7 @@ export async function PATCH(req: NextRequest) {
         op.backfill = isBackfillProcessing(op.startedAt || op.createdAt, now);
       }
       animal.lastOpBackfill = op.backfill;
-      finalizeRegistrationAfterClose(animal);
+      if (!(s.experimentOperations || []).some(other => other.id !== op.id && other.animalId === op.animalId && (other.status === "open" || other.status === "tech_submitted"))) finalizeRegistrationAfterClose(animal);
       completeScheduledTasksAfterExperimentClose(
         s,
         op.animalId,
@@ -324,7 +334,7 @@ export async function PATCH(req: NextRequest) {
         op.backfill = isBackfillProcessing(op.startedAt || op.createdAt, now);
       }
       animal.lastOpBackfill = op.backfill;
-      finalizeRegistrationAfterClose(animal);
+      if (!(s.experimentOperations || []).some(other => other.id !== op.id && other.animalId === op.animalId && (other.status === "open" || other.status === "tech_submitted"))) finalizeRegistrationAfterClose(animal);
       completeScheduledTasksAfterExperimentClose(
         s,
         op.animalId,

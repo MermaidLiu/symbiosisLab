@@ -12,7 +12,7 @@ import {
   REGISTRATION_LABELS,
   setRegistrationStatus,
 } from "@/server/animal-lifecycle";
-import { pushNotificationToUsers } from "@/server/notify";
+import { cageChangeRecipientIds, pushNotificationToUsers } from "@/server/notify";
 import {
   canManageAnimals,
   canSuperviseAnimalFacility,
@@ -393,16 +393,7 @@ export async function POST(req: NextRequest) {
         operationId: openOp?.id,
       });
 
-      const ids = new Set<string>();
-      for (const person of s.users) if (canManageAnimals(person.roles)) ids.add(person.id);
-      if (animal.claimantUserId && animal.claimantUserId !== user.id) ids.add(animal.claimantUserId);
-      if (animal.technicianUserId && animal.technicianUserId !== user.id) {
-        ids.add(animal.technicianUserId);
-      }
-      if (openOp?.studentUserId && openOp.studentUserId !== user.id) ids.add(openOp.studentUserId);
-      if (openOp?.technicianUserId && openOp.technicianUserId !== user.id) {
-        ids.add(openOp.technicianUserId);
-      }
+      const ids = new Set(cageChangeRecipientIds(s, animal.claimantUserId));
 
       pushNotificationToUsers(s, [...ids], {
         title: "小鼠死亡通知 · 请确认已知晓",

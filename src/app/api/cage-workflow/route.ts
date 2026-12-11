@@ -6,7 +6,7 @@ import { canManageAnimals, canReceiveAnimalOps } from "@/lib/roles";
 import { isCageNumber, buildCageLayout } from "@/lib/animals/cage-grid";
 import { appendLifecycleTrace, openOperationForAnimal } from "@/server/animal-lifecycle";
 import { appendAuditLog } from "@/server/audit";
-import { pushNotificationToUsers } from "@/server/notify";
+import { cageChangeRecipientIds, pushNotificationToUsers } from "@/server/notify";
 import { ManagedAnimal } from "@/types/animal-management";
 
 export async function GET() {
@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
       const capacityError=housingError([...residents,...mice]);if(capacityError){failure=capacityError;return;}
       if(!cage){cage={id:"c-"+number.toLowerCase(),number,rack:targetRack.rack,strain:mice[0].strain,cageType:"standard",capacity:5,occupied:0,status:"vacant"};s.cages.push(cage);}
       const now=new Date().toISOString();
-      for(const animal of mice){const from=animal.cageLocation;if(from===number)continue;animal.cageId=cage.id;animal.cageLocation=number;moved++;const details=`转移笼位：${animal.displayName||animal.id}，${from} → ${number}；原因：${reason}`;appendLifecycleTrace(s,{animalId:animal.id,timestamp:now,action:"cage_transfer",userId:user.id,userName:user.name,details});const recipients=s.users.filter(u=>canManageAnimals(u.roles)||u.id===animal.claimantUserId||u.id===animal.technicianUserId).map(u=>u.id);pushNotificationToUsers(s,[...new Set(recipients)],{title:"笼位变动",titleEn:"Cage change",message:`${user.name}：${details}`,messageEn:`${animal.id}: transferred`,link:"/animals/managed",animalId:animal.id});}
+      for(const animal of mice){const from=animal.cageLocation;if(from===number)continue;animal.cageId=cage.id;animal.cageLocation=number;moved++;const details=`转移笼位：${animal.displayName||animal.id}，${from} → ${number}；原因：${reason}`;appendLifecycleTrace(s,{animalId:animal.id,timestamp:now,action:"cage_transfer",userId:user.id,userName:user.name,details});const recipients=cageChangeRecipientIds(s,animal.claimantUserId);pushNotificationToUsers(s,[...new Set(recipients)],{title:"笼位变动",titleEn:"Cage change",message:`${user.name}：${details}`,messageEn:`${animal.id}: transferred`,link:"/animals/managed",animalId:animal.id});}
       for(const c of s.cages)c.occupied=s.managedAnimals.filter(a=>a.cageId===c.id&&!a.exitedAt&&!a.deathAt&&a.status!=="deceased").length;
     });
     if(failure)return jsonError(failure,failure==="forbidden"?403:409);
@@ -104,8 +104,9 @@ export async function POST(req: NextRequest) {
       if(!["qrCode","displayName","ownerUserId","strain","cageEntryAt","cageLabelNote","entryType"].includes(field)){error="invalid_body";return;}
       if(field==="ownerUserId"&&!manager){error="forbidden";return;}
       // 空白鼠可在开始操作后补绑二维码；其余关键字段仍须先闭环。
-      if(!["cageLabelNote","qrCode","entryType","displayName","cageEntryAt"].includes(field)&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
-      const before = field === "ownerUserId" ? animal!.claimantName || "未分配" : String(animal![field as keyof ManagedAnimal] ?? "未填写");
+      if(!["cageLabelNote","qrCode","entryType","displayName","cageEntryAt","ownerUserId"].includes(field)&&(animal!.animalLock||openOperationForAnimal(s,id))){error="animal_locked";return;}
+      const beforeOwner = s.users.find(u=>u.id===animal!.claimantUserId);
+      const before = field === "ownerUserId" ? (beforeOwner ? `${beforeOwner.name}（${beforeOwner.email}）` : animal!.claimantName || "未分配") : String(animal![field as keyof ManagedAnimal] ?? "未填写");
       const fieldLabel: Record<string, string> = { qrCode: "二维码编号", displayName: "小鼠名", ownerUserId: "所属人", strain: "品系", cageEntryAt: "进入日期", cageLabelNote: "备注", entryType: "进入类型" };
       if(field==="qrCode"){
         if(!value||value.length>2048){error="invalid_body";return;}
@@ -127,7 +128,8 @@ export async function POST(req: NextRequest) {
       }else if(field==="strain"){
         if(!value||value.length>200){error="invalid_body";return;}animal!.strain=value;
       }else animal!.cageLabelNote=value.slice(0,4000);
-      const after = field === "ownerUserId" ? animal!.claimantName || "未分配" : String(animal![field as keyof ManagedAnimal] ?? "未填写");
+      const afterOwner = s.users.find(u=>u.id===animal!.claimantUserId);
+      const after = field === "ownerUserId" ? (afterOwner ? `${afterOwner.name}（${afterOwner.email}）` : animal!.claimantName || "未分配") : String(animal![field as keyof ManagedAnimal] ?? "未填写");
       auditDetails = `编辑：${animal!.displayName || animal!.id}，${fieldLabel[field]}“${before}” → “${after}”`;
     }
     const from = animal!.cageLocation;
@@ -158,7 +160,7 @@ export async function POST(req: NextRequest) {
     for (const cage of s.cages) { cage.occupied = s.managedAnimals.filter(a => a.cageId === cage.id && !a.exitedAt && !a.deathAt && a.status !== "deceased").length; }
     appendLifecycleTrace(s, {animalId: id, timestamp: now, action: "cage_" + action, userId: user.id, userName: user.name, details: auditDetails});
     if (["enroll", "exit", "transfer"].includes(action)) {
-      const recipients = s.users.filter(u => canManageAnimals(u.roles) || u.id === animal!.claimantUserId || u.id === animal!.technicianUserId).map(u => u.id);
+      const recipients = cageChangeRecipientIds(s, animal!.claimantUserId);
       pushNotificationToUsers(s, [...new Set(recipients)], {title: "笼位变动", titleEn: "Cage change", message: `${user.name}：${auditDetails}`, messageEn: `${id}: ${action}${reason ? `; reason: ${reason}` : ""}`, link: "/animals/managed", animalId: id});
     }
     result = { ...animal! };

@@ -47,6 +47,16 @@ export function openOperationForAnimal(
   );
 }
 
+/** Match legacy operations conservatively to the latest eligible dispatch. */
+export function operationBelongsToTask(store: DbStore, op: ExperimentOperation, task: AnimalOpTask): boolean {
+  if (!task.animalIds.includes(op.animalId)) return false;
+  if (op.animalTaskId) return op.animalTaskId === task.id;
+  if (op.technicianUserId !== task.assigneeUserId || op.dispatchOpType !== task.opType || op.createdAt < task.createdAt) return false;
+  const candidates = (store.animalOpTasks || []).filter(t => t.animalIds.includes(op.animalId) && t.assigneeUserId === op.technicianUserId && t.opType === op.dispatchOpType && t.createdAt <= op.createdAt);
+  candidates.sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+  return candidates[0]?.id === task.id;
+}
+
 export function appendLifecycleTrace(
   store: DbStore,
   evt: Omit<AnimalLifecycleTraceEvent, "id">
@@ -108,7 +118,11 @@ export function completeScheduledTasksAfterExperimentClose(
     if (task.status !== "scheduled") continue;
     if (!["signal_collection", "ephys", "behavior", "surgery", "perfusion", "other"].includes(task.opType)) continue;
     if (!task.animalIds.includes(animalId)) continue;
-    const allDone = task.animalIds.every((id) => !isExperimentActiveForAnimal(store, id));
+    // 普通“其他”任务不一定有实验记录；不能因为小鼠没有实验锁就把任务误标完成。
+    const allDone = task.animalIds.every((id) => {
+      const matching = (store.experimentOperations || []).filter(op => op.animalId === id && (op.animalTaskId === task.id || (!op.animalTaskId && op.technicianUserId === task.assigneeUserId && op.dispatchOpType === task.opType && op.createdAt >= task.createdAt)));
+      return matching.length > 0 && matching.every(op => op.status === "closed" || op.status === "force_closed");
+    });
     if (!allDone) continue;
     task.status = "done";
     task.completedAt = now;
@@ -145,17 +159,17 @@ export function reconcileDispatchStateForAnimal(store: DbStore, animalId: string
   );
 }
 
-export function assertCanCreateOperation(animal: ManagedAnimal, store: DbStore): string | null {
+export function assertCanCreateOperation(animal: ManagedAnimal, store: DbStore, allowConcurrent = false): string | null {
   if (animal.exitedAt) return "animal_exited";
   if (animal.registrationStatus === "deceased" || animal.status === "deceased") {
     return "animal_deceased";
   }
-  if (animal.animalLock || openOperationForAnimal(store, animal.id)) {
+  if (!allowConcurrent && (animal.animalLock || openOperationForAnimal(store, animal.id))) {
     return "animal_locked";
   }
   const rs = animal.registrationStatus;
-  if (rs === "in_experiment") return "animal_locked";
-  if (rs && rs !== "awaiting_experiment") return "not_ready_for_experiment";
+  if (!allowConcurrent && rs === "in_experiment") return "animal_locked";
+  if (rs && rs !== "awaiting_experiment" && !(allowConcurrent && rs === "in_experiment")) return "not_ready_for_experiment";
   if (!animal.claimantUserId) return "no_claimant";
   return null;
 }
@@ -254,9 +268,9 @@ export function advanceAnimalTask(store: DbStore, task: AnimalOpTask, now: strin
   if (["signal_collection", "ephys", "behavior", "surgery", "perfusion", "other"].includes(next.opType)) {
     for (const id of next.animalIds) {
       const animal = findAnimal(store, id);
-      if (!animal || assertCanCreateOperation(animal, store)) continue;
+      if (!animal || assertCanCreateOperation(animal, store, true)) continue;
       const operation: ExperimentOperation = { id: uid("exp"), animalId: id, status: "open",
-        dispatchOpType:next.opType, kind: next.opType === "behavior" ? "behavior" : ["signal_collection","ephys"].includes(next.opType) ? "ephys" : "other", title: next.note || next.opType,
+        dispatchOpType:next.opType, animalTaskId:next.id, kind: next.opType === "behavior" ? "behavior" : ["signal_collection","ephys"].includes(next.opType) ? "ephys" : "other", title: next.note || next.opType,
         technicianUserId: next.assigneeUserId, technicianName: next.assigneeName,
         studentUserId: animal.claimantUserId || next.createdByUserId, studentName: animal.claimantName || next.createdByName,
         startedAt: now, createdAt: now, updatedAt: now };

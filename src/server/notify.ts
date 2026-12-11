@@ -2,9 +2,19 @@ import { Role, User } from "@/types";
 import { DbStore, uid } from "@/server/store";
 import {
   canManageAnimals,
+  canReceiveAnimalOps,
   canProcessVeterinary,
   canSuperviseInstruments,
 } from "@/lib/roles";
+
+/** 笼位变动仅通知所属学生和指定动物管理员。 */
+export function cageChangeRecipientIds(store: DbStore, ownerId?: string): string[] {
+  return store.users.filter(user => {
+    const isFacilityContact = ["徐子翔", "许子翔"].includes(user.name.trim()) && canReceiveAnimalOps(user.roles);
+    const isStudentOwner = user.id === ownerId && !canReceiveAnimalOps(user.roles);
+    return isFacilityContact || isStudentOwner;
+  }).map(user => user.id);
+}
 
 /** Unique recipient user ids for a pending approval / resource notice */
 export function approverRecipientIds(
