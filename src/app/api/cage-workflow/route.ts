@@ -78,7 +78,8 @@ export async function POST(req: NextRequest) {
       const internalId = allowRepeatedBlankName && s.managedAnimals.some(a => a.id.toLowerCase() === id.toLowerCase())
         ? `${id}-${s.managedAnimals.filter(a => a.id === id || a.id.startsWith(`${id}-`)).length + 1}`
         : id;
-      const owner = s.users.find(u => u.id === (manager ? b.ownerUserId : user.id));
+      const mayAssignOwner = manager || canReceiveAnimalOps(user.roles);
+      const owner = s.users.find(u => u.id === (mayAssignOwner ? b.ownerUserId : user.id));
       if (!owner) { error = "invalid_owner"; return; }
       const base: ManagedAnimal = { id: internalId, displayName: allowRepeatedBlankName ? id : undefined, qrCode: qrCode || undefined, gender: "male", strain: String(b.strain).trim(), genotype: "未知", sireId: "—", sireGenotype: "—", damId: "—", damGenotype: "—", birthDate: "", entryType:String(b.entryType||"blank"),entryTypeOther:String(b.entryTypeOther||"").trim().slice(0,200),housingType:b.housingType||"adult_blank", ageWeeks: b.ageDays!==undefined?Number(b.ageDays)/7:Number(b.ageWeeks||0), ageDays:b.ageDays!==undefined?Number(b.ageDays):undefined, cageLocation: number, status: "active", strainType: "public", generation: 1, weaningStatus: b.housingType==="pup"?"not_weaned":"weaned", genotypeStatus: "unidentified", purpose: b.housingType==="immunity"||b.entryType==="immune_surgery"?"immunity":b.housingType==="signal_headpiece"?"signal_processing":"blank", lifecycleStatus: "entered", registrationStatus: "awaiting_experiment", registeredAt: now, cageEntryAt: String(b.entryDate), claimantUserId: owner.id, claimantName: owner.name, cageLabelNote: String(b.note || "") };
       const taken = new Set(s.managedAnimals.map(a => a.id));
@@ -118,6 +119,7 @@ export async function POST(req: NextRequest) {
       }else if(field==="ownerUserId"){
         const person=s.users.find(u=>u.id===value);if(!person){error="invalid_owner";return;}
         animal!.claimantUserId=person.id;animal!.claimantName=person.name;
+        for (const op of s.experimentOperations || []) if (op.animalId === animal!.id && (op.status === "open" || op.status === "tech_submitted")) { op.studentUserId=person.id; op.studentName=person.name; }
       }else if(field==="cageEntryAt"){
         if(!/^\d{4}-\d{2}-\d{2}$/.test(value)||Number.isNaN(Date.parse(value))){error="invalid_body";return;}animal!.cageEntryAt=value;
       }else if(field==="displayName"){

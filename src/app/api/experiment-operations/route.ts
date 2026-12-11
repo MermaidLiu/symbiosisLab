@@ -235,6 +235,7 @@ export async function PATCH(req: NextRequest) {
           ? [String(body.resultImageUrl)]
           : op.resultImageUrls;
       op.updatedAt = now;
+      if (animal.claimantUserId) { op.studentUserId = animal.claimantUserId; op.studentName = animal.claimantName || op.studentName; }
       notifyStudentId = op.studentUserId;
       appendLifecycleTrace(s, {
         animalId: op.animalId,

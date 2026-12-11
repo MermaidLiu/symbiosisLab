@@ -17,6 +17,7 @@ import { useAuth } from "@/context/AuthContext";
 import { AssignAnimalOpModal } from "@/components/animals/AssignAnimalOpModal";
 import {
   canManageAnimals,
+  canReceiveAnimalOps,
   canSuperviseAnimalFacility,
   hasRole,
   isAnimalOpsStaff,
@@ -2080,7 +2081,7 @@ export function ManagedAnimals({
               <label>小鼠名<input className="block w-full rounded border p-2" value={customId} onChange={e=>setCustomId(e.target.value)} placeholder="TJ001" /></label>
               <label>笼位<input className="block w-full rounded border p-2" value={enrollCageNumber} onChange={e=>setEnrollCageNumber(e.target.value)} placeholder="1A1" /></label>
               <label>进入日期<input type="date" className="block w-full rounded border p-2" value={enrollDate} onChange={e=>setEnrollDate(e.target.value)} /></label>
-              <label>所属人<select className="block w-full rounded border p-2" value={enrollOwner||user?.id||""} disabled={!canManageAnimals(user?.roles||[])} onChange={e=>setEnrollOwner(e.target.value)}>{enrollOwners.length ? enrollOwners.map(owner=><option key={owner.id} value={owner.id}>{owner.name} · {owner.email}</option>) : <option value={user?.id||""}>{user?.name||"当前用户"}</option>}</select></label>
+              <label>所属人<select className="block w-full rounded border p-2" value={enrollOwner||user?.id||""} disabled={!canManageAnimals(user?.roles||[])&&!canReceiveAnimalOps(user?.roles||[])} onChange={e=>setEnrollOwner(e.target.value)}>{enrollOwners.length ? enrollOwners.map(owner=><option key={owner.id} value={owner.id}>{owner.name} · {owner.email}</option>) : <option value={user?.id||""}>{user?.name||"当前用户"}</option>}</select></label>
               <label>本次进入数量<input type="number" min="1" max="7" className="block w-full rounded border p-2" value={enrollQuantity} onChange={e=>setEnrollQuantity(e.target.value)} /></label>
               <label>备注<input className="block w-full rounded border p-2" value={enrollNote} onChange={e=>setEnrollNote(e.target.value)} /></label>
               <label>进入类型<select className="block rounded border p-2" value={entryType} onChange={e=>setEntryType(e.target.value)}>{ENTRY_TYPES.map(type=><option key={type.value} value={type.value}>{type.label}</option>)}</select></label>{entryType==="other"&&<label>其他类型<input required className="block rounded border p-2" value={entryTypeOther} onChange={e=>setEntryTypeOther(e.target.value)} placeholder="请填写具体类型"/></label>}<label>同笼饲养情况<select className="block rounded border p-2" value={housingType} onChange={e=>setHousingType(e.target.value as HousingType)}>{HOUSING_TYPES.map(type=><option key={type} value={type}>{HOUSING_LABELS[type]}</option>)}</select></label><label className="min-w-[230px]">年龄（可自行输入）<div className="mt-1 grid grid-cols-[minmax(110px,1fr)_auto] gap-2"><input required className="min-w-0 rounded border p-2" type="number" min="0" max={ageUnit==="days"?1400:200} step={ageUnit==="days"?1:0.5} placeholder="填写数字" value={ageWeeks} onChange={e=>setAgeWeeks(e.target.value)}/><select aria-label="年龄单位" className="rounded border p-2" value={ageUnit} onChange={e=>{setAgeUnit(e.target.value);setAgeWeeks("");}}><option value="weeks">周龄</option><option value="days">天龄</option></select></div></label>
