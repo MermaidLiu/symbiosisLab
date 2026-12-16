@@ -3,6 +3,10 @@ import { DbStore } from "@/server/store";
 
 /** Derive task badges from the recipient's remaining work, including old notices. */
 export function notificationState(n: AppNotification, store: DbStore): AppNotification {
+  // Older dispatch links omitted the task ID, so a technician could open another task for the same mouse.
+  if (n.animalTaskId && (n.link?.includes("/animals/task-handle") || (n.kind === "animal_task" && n.link?.includes("/animals/lifecycle"))) && n.link && !/[?&]taskId=/.test(n.link)) {
+    n = { ...n, link: `${n.link}${n.link.includes("?") ? "&" : "?"}taskId=${encodeURIComponent(n.animalTaskId)}` };
+  }
   const task = n.animalTaskId ? store.animalOpTasks?.find(t => t.id === n.animalTaskId) : undefined;
   const op = n.operationId ? store.experimentOperations?.find(o => o.id === n.operationId) : undefined;
   let pending: boolean | undefined;
@@ -20,7 +24,7 @@ export function notificationState(n: AppNotification, store: DbStore): AppNotifi
     pending = task.status === "scheduled";
     if (pending && n.kind === "experiment_operation") {
       const operations = task.animalIds.map(id => (store.experimentOperations ?? []).find(o =>
-        o.animalId === id && o.technicianUserId === task.assigneeUserId && o.createdAt === task.createdAt));
+        o.animalId === id && (o.animalTaskId === task.id || (!o.animalTaskId && o.technicianUserId === task.assigneeUserId && o.dispatchOpType === task.opType && o.createdAt === task.createdAt))));
       // Do not clear a batch while even one animal is still waiting for submission.
       if (operations.every(Boolean)) pending = operations.some(o => operationPending(o!));
     }

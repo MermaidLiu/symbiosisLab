@@ -66,8 +66,8 @@ export function TechTaskHandle() {
   const fileRef = useRef<HTMLInputElement>(null);
   const draftKey = user?.id && animalId ? `animal-task-draft:${user.id}:${animalId}:${task?.id || taskId || operationId || "current"}` : "";
   function saveDraft() {
-    if(!draftKey || !operation || operation.status !== "open") return true;
-    try { sessionStorage.setItem(draftKey,JSON.stringify({expKind,expTitle,assistantNames,resultNote,dataTransferred,photoUrls})); return true; } catch { setError("草稿无法缓存，请先提交当前小鼠后再切换。"); return false; }
+    if(!draftKey || (operation && operation.status !== "open")) return true;
+    try { sessionStorage.setItem(draftKey,JSON.stringify({expKind,expTitle,assistantNames,resultNote,dataTransferred,photoUrls,cageInput,verified,verifiedCageId:animal?.cageId || "",verifiedCageLocation:animal?.cageLocation || ""})); return true; } catch { setError("草稿无法缓存，请先提交当前小鼠后再切换。"); return false; }
   }
 
   const load = useCallback(async () => {
@@ -87,10 +87,10 @@ export function TechTaskHandle() {
       setAnimal(data.animal);
       const ops = (data.operations || []) as ExperimentOperation[];
       const tasks = (data.tasks || []) as AnimalOpTask[];
-      const batch = tasks.find((item) => item.animalIds.includes(animalId) && item.status === "scheduled" && item.assigneeUserId === user?.id && (!taskId || item.id === taskId)) || null;
+      const batch = tasks.find((item) => item.animalIds.includes(animalId) && (item.status === "scheduled" || (item.id === taskId && item.opType === "perfusion" && item.status === "done")) && item.assigneeUserId === user?.id && (!taskId || item.id === taskId)) || null;
       const op =
         (operationId && ops.find((o) => o.id === operationId)) ||
-        (batch && ops.find((o) => (o.animalTaskId === batch.id || (!o.animalTaskId && o.technicianUserId === batch.assigneeUserId && o.dispatchOpType === batch.opType && o.createdAt >= batch.createdAt)) && (o.status === "open" || o.status === "tech_submitted"))) ||
+        (batch && ops.find((o) => (o.animalTaskId === batch.id || (!o.animalTaskId && o.technicianUserId === batch.assigneeUserId && o.dispatchOpType === batch.opType && o.createdAt >= batch.createdAt)) && (o.status === "open" || o.status === "tech_submitted" || (o.status === "closed" && o.dispatchOpType === "perfusion")))) ||
         (!batch && ops.find((o) => o.technicianUserId === user?.id && (o.status === "open" || o.status === "tech_submitted"))) ||
         null;
       setOperation(op);
@@ -107,11 +107,15 @@ export function TechTaskHandle() {
         }));
         setBatchAnimals(entries);
       } else setBatchAnimals([]);
-      if (op) {
-        let draft: {expKind?:ExperimentKind;expTitle?:string;assistantNames?:string;resultNote?:string;dataTransferred?:boolean|null;photoUrls?:string[]} | null = null;
+      if (!op || op.status === "open") {
+        let draft: {expKind?:ExperimentKind;expTitle?:string;assistantNames?:string;resultNote?:string;dataTransferred?:boolean|null;photoUrls?:string[];cageInput?:string;verified?:boolean;verifiedCageId?:string;verifiedCageLocation?:string} | null = null;
         try { const key=user?.id ? `animal-task-draft:${user.id}:${animalId}:${batch?.id || taskId || operationId || "current"}` : "";const raw=key ? sessionStorage.getItem(key) : null; if(raw)draft=JSON.parse(raw); } catch { /* 无可用草稿时使用默认值 */ }
-        setExpKind(draft?.expKind || op.kind);setExpTitle(draft?.expTitle ?? op.title ?? KIND_LABEL[op.kind]);
+        setExpKind(draft?.expKind || op?.kind || "ephys");setExpTitle(draft?.expTitle ?? op?.title ?? (op ? KIND_LABEL[op.kind] : "数据采集"));
         setAssistantNames(draft?.assistantNames || "");setResultNote(draft?.resultNote || "");setDataTransferred(draft?.dataTransferred ?? null);setPhotoUrls(Array.isArray(draft?.photoUrls)?draft.photoUrls:[]);
+        setCageInput(draft?.cageInput || "");
+        const valid = Boolean(draft?.verified && draft.cageInput && draft.verifiedCageId === (data.animal.cageId || "") && draft.verifiedCageLocation === (data.animal.cageLocation || ""));
+        setVerified(valid);
+        setVerifyMsg(valid ? `核验通过：${data.animal.id}（笼位 ${data.animal.cageLocation || data.animal.cageId || "—"}）` : draft?.verified ? "笼位已变更，请重新核验。" : "");
       }
       if (op?.status === "tech_submitted" || op?.status === "closed") {
         setVerified(true);
@@ -261,7 +265,6 @@ export function TechTaskHandle() {
         return null;
       }
       setOperation(data.operation);
-      if(draftKey)sessionStorage.removeItem(draftKey);
       return data.operation as ExperimentOperation;
     } catch {
       setError("创建任务失败");
@@ -285,7 +288,7 @@ export function TechTaskHandle() {
     setError("");
     try {
       let op = operation;
-      if (!op || (op.status !== "open" && op.status !== "tech_submitted")) {
+      if (!op || (op.status !== "open" && op.status !== "tech_submitted" && !(editingSubmission && op.status === "closed" && op.dispatchOpType === "perfusion"))) {
         op = await ensureOperation();
       }
       if (!op) return;
@@ -306,6 +309,7 @@ export function TechTaskHandle() {
         return;
       }
       setOperation(data.operation);
+      if (draftKey) sessionStorage.removeItem(draftKey);
       setEditingSubmission(false);
       setVerifyMsg("已提交给学生，请等待学生填写 NAS 路径闭环。");
     } catch {
@@ -324,7 +328,7 @@ export function TechTaskHandle() {
     );
   }
 
-  const done = (operation?.status === "tech_submitted" && !editingSubmission) || operation?.status === "closed";
+  const done = (operation?.status === "tech_submitted" || operation?.status === "closed") && !editingSubmission;
   const publishedAt = task?.createdAt || operation?.createdAt;
 
   return (
@@ -403,7 +407,7 @@ export function TechTaskHandle() {
               label="扫到的笼号 / Animal ID"
               className="min-w-[200px] flex-1"
               value={cageInput}
-              onChange={(e) => setCageInput(e.target.value)}
+              onChange={(e) => { setCageInput(e.target.value); setVerified(false); setVerifyMsg(""); }}
               placeholder={animal?.cageId || animal?.cageLocation || "ML0001 或 M…"}
               disabled={done}
             />
@@ -428,7 +432,7 @@ export function TechTaskHandle() {
           {done ? (
             <div className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
               已提交给学生。学生填写 NAS 路径闭环后，该鼠可参与后续实验。
-              {operation?.status === "tech_submitted" && operation.technicianUserId === user?.id && <button className="ml-3 underline" onClick={()=>{setAssistantNames(operation.assistantNames||"");setResultNote(operation.resultNote||"");setDataTransferred(operation.dataTransferred ?? null);setPhotoUrls(operation.resultImageUrls||[]);setEditingSubmission(true);}}>修改提交内容</button>}
+              {operation && (operation.status === "tech_submitted" || (operation.status === "closed" && operation.dispatchOpType === "perfusion")) && operation.technicianUserId === user?.id && <button className="ml-3 underline" onClick={()=>{setAssistantNames(operation.assistantNames||"");setResultNote(operation.resultNote||"");setDataTransferred(operation.dataTransferred ?? null);setPhotoUrls(operation.resultImageUrls||[]);setEditingSubmission(true);}}>修改提交内容</button>}
             </div>
           ) : (
             <div className="space-y-3">

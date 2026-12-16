@@ -215,6 +215,9 @@ export function AnimalLifecycleHub() {
   const [expKind, setExpKind] = useState<ExperimentKind>("ephys");
   const [expTitle, setExpTitle] = useState("数据采集");
   const [assistantNames,setAssistantNames] = useState("");
+  const [taskReceipt, setTaskReceipt] = useState("");
+  const [taskPhotos, setTaskPhotos] = useState<string[]>([]);
+  const [taskUploading, setTaskUploading] = useState(false);
   const [resultNote, setResultNote] = useState("");
   const [dataTransferred, setDataTransferred] = useState<boolean | null>(null);
   const [studentFileSeen, setStudentFileSeen] = useState<boolean | null>(null);
@@ -272,6 +275,7 @@ export function AnimalLifecycleHub() {
       const data = await res.json();
       setSelected(data.animal);
       setTaskRecords(data.tasks || []);
+      setTaskReceipt(""); setTaskPhotos([]);
       setDataTransferred(null);
       setStudentFileSeen(null);
       setPhotoUrls([]);
@@ -289,11 +293,26 @@ export function AnimalLifecycleHub() {
   async function finishSimpleTask(task: AnimalOpTask) {
     setBusy(true); setError(""); setTaskMessage("");
     try {
-      const res=await fetch("/api/animal-op-tasks",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:task.id,status:"done",assistantNames})});
+      const res=await fetch("/api/animal-op-tasks",{method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:task.id,status:"done",assistantNames,receiptNote:taskReceipt,resultImageUrls:taskPhotos})});
       const data=await res.json().catch(()=>({})); if(!res.ok) throw new Error(data.error||"task_failed");
       if(selected) await lookup(selected.id);
       setTaskMessage("任务已确认完成，已通知派发人及小鼠所属人。");
     } catch(e) { setError(e instanceof Error ? `任务处理失败：${e.message}` : "任务处理失败"); } finally { setBusy(false); }
+  }
+
+  async function uploadTaskPhotos(files: FileList | null) {
+    if (!files?.length) return;
+    setTaskUploading(true); setError("");
+    try {
+      for (const file of Array.from(files)) {
+        const form = new FormData(); form.append("file", file);
+        const res = await fetch("/api/experiment-uploads", {method:"POST",credentials:"same-origin",body:form});
+        const data = await res.json().catch(()=>({}));
+        if (!res.ok || !data.url) throw new Error(data.error || "上传失败");
+        setTaskPhotos(previous => [...previous, String(data.url)]);
+      }
+    } catch (e) { setError(e instanceof Error ? `图片上传失败：${e.message}` : "图片上传失败"); }
+    finally { setTaskUploading(false); }
   }
 
   async function terminateSimpleTask(task: AnimalOpTask) {
@@ -585,8 +604,9 @@ export function AnimalLifecycleHub() {
                 <p className="font-semibold text-thu">待处理任务：{({fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死",perfusion:"灌流",ephys:"光标记",other:"其他",sectioning:"切片"} as Record<string,string>)[activeSimpleTask.opType] || activeSimpleTask.opType}</p>
                 <p className="mt-1 text-xs text-lab-muted">小鼠 {activeSimpleTask.animalIds.join("、")} · 派发人 {activeSimpleTask.createdByName}{activeSimpleTask.note ? ` · ${activeSimpleTask.note}` : ""}</p>
                 {(activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames) && <p className="mt-1 text-sm">派发时安排的协助人：{activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames}（实际协助人请在完成时填写）</p>}
+                {activeSimpleTask.assigneeUserId===user.id && (selected.exitedAt || selected.deathAt || selected.status === "deceased") && <div className="mt-3 space-y-2"><label className="block text-sm">完成备注（可选）<textarea className="mt-1 block w-full rounded border p-2" value={taskReceipt} onChange={e=>setTaskReceipt(e.target.value)} /></label><label className="block text-sm">完成图片（可选）<input className="mt-1 block" type="file" accept="image/*" multiple disabled={taskUploading || busy} onChange={e=>{void uploadTaskPhotos(e.target.files);e.target.value="";}} /></label>{taskUploading && <p className="text-xs">图片上传中…</p>}<div className="flex flex-wrap gap-2">{taskPhotos.map((url,index)=><div key={`${url}-${index}`}><PhotoPreview src={url} alt="任务完成图片" className="h-20 w-20 object-cover"/><button type="button" className="text-sm text-red-700" onClick={()=>setTaskPhotos(previous=>previous.filter((_,i)=>i!==index))}>移除</button></div>)}</div></div>}
                 {activeSimpleTask.forceRequest && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{activeSimpleTask.forceRequest.requestedByName} 申请强制终止，原因：{activeSimpleTask.forceRequest.reason}。{activeSimpleTask.forceRequest.requiredUserIds.includes(user.id) && !activeSimpleTask.forceRequest.approvedUserIds.includes(user.id) && <FluentButton disabled={busy} onClick={()=>void confirmForcedTermination(activeSimpleTask)}>确认强制终止</FluentButton>}</div>}
-                {activeSimpleTask.assigneeUserId===user.id ? <div className="mt-3 flex gap-2">{operations.some(op=>op.animalId===selected.id && (op.animalTaskId===activeSimpleTask.id || (!op.animalTaskId && op.technicianUserId===activeSimpleTask.assigneeUserId && op.dispatchOpType===activeSimpleTask.opType && op.createdAt>=activeSimpleTask.createdAt)) && (op.status==="open" || op.status==="tech_submitted")) ? <Link className="rounded-lg bg-purple-800 px-4 py-2 text-white" href={`/animals/task-handle?animalId=${encodeURIComponent(selected.id)}&taskId=${encodeURIComponent(activeSimpleTask.id)}`}>去提交任务结果</Link> : <FluentButton disabled={busy} onClick={()=>void finishSimpleTask(activeSimpleTask)}>确认完成并通知学生</FluentButton>}<FluentButton variant="outline" disabled={busy || !!activeSimpleTask.forceRequest} onClick={()=>void terminateSimpleTask(activeSimpleTask)}>强制终止任务</FluentButton></div> : <p className="mt-2 text-xs text-lab-muted">任务进行中。</p>}
+                {activeSimpleTask.assigneeUserId===user.id ? <div className="mt-3 flex gap-2">{operations.some(op=>op.animalId===selected.id && (op.animalTaskId===activeSimpleTask.id || (!op.animalTaskId && op.technicianUserId===activeSimpleTask.assigneeUserId && op.dispatchOpType===activeSimpleTask.opType && op.createdAt>=activeSimpleTask.createdAt)) && (op.status==="open" || op.status==="tech_submitted")) ? <Link className="rounded-lg bg-purple-800 px-4 py-2 text-white" href={`/animals/task-handle?animalId=${encodeURIComponent(selected.id)}&taskId=${encodeURIComponent(activeSimpleTask.id)}`}>去提交任务结果</Link> : <FluentButton disabled={busy || taskUploading} onClick={()=>void finishSimpleTask(activeSimpleTask)}>确认完成并通知学生</FluentButton>}<FluentButton variant="outline" disabled={busy || taskUploading || !!activeSimpleTask.forceRequest} onClick={()=>void terminateSimpleTask(activeSimpleTask)}>强制终止任务</FluentButton></div> : <p className="mt-2 text-xs text-lab-muted">任务进行中。</p>}
               </div>
             ) : null}
             <div className="mb-4">
@@ -668,19 +688,26 @@ export function AnimalLifecycleHub() {
             {isStudent && pendingClose && pendingClose.studentUserId === user.id ? (
               <div className="mb-4 space-y-2 rounded-lg bg-violet-50/80 p-3">
                 <p className="text-xs font-medium text-violet-900">
-                  技术员已完成「{pendingClose.title}」，请确认指定路径中是否看到文件。
+                  技术员已完成「{pendingClose.title}」，{pendingClose.dataTransferred === false ? "本次未传输数据，请确认结果后完成闭环。" : "请确认指定路径中是否看到文件。"}
                 </p>
-                <FluentInput
+                <div className="space-y-1 rounded-lg bg-white p-3 text-sm">
+                  <p>技术员：{pendingClose.technicianName || "未记录"}</p>
+                  <p>协助完成人：{pendingClose.assistantNames || "未填写"}</p>
+                  <p>结果说明：{pendingClose.resultNote || "未填写"}</p>
+                  <p>是否传输数据：{pendingClose.dataTransferred === true ? "是" : pendingClose.dataTransferred === false ? "否" : "未记录"}</p>
+                  {pendingClose.resultImageUrls?.length ? <div className="flex flex-wrap gap-2">{pendingClose.resultImageUrls.map((url,index)=><PhotoPreview key={`${url}-${index}`} src={url} alt="技术员提交的结果图片" className="h-20 w-20 object-cover" />)}</div> : <p>结果图片：未上传</p>}
+                </div>
+                {pendingClose.dataTransferred !== false && <FluentInput
                   label="NAS 数据路径"
                   value={pendingClose.nasDataPath || nasPath}
                   disabled={!!pendingClose.nasDataPath}
                   onChange={(e) => setNasPath(e.target.value)}
                   placeholder="\\\\NAS\\lab\\project\\mouse001\\"
-                />
+                />}
                 {pendingClose.dataTransferred === true ? <label className="block text-sm">是否在文件夹中看到此文件<select className="ml-2 rounded border p-2" value={studentFileSeen === null ? "" : String(studentFileSeen)} onChange={(e) => setStudentFileSeen(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否（通知技术员核查）</option></select></label> : null}
                 <FluentButton variant="outline" disabled={busy} onClick={()=>{const reason=window.prompt("请输入退回原因，技术员将重新提交：");if(reason?.trim())void patchOperation(pendingClose.id,"student_return",{reason:reason.trim()});}}>退回技术员重新提交</FluentButton>
                 <FluentButton
-                  disabled={busy || !(pendingClose.nasDataPath || nasPath).trim() || (pendingClose.dataTransferred === true && studentFileSeen === null)}
+                  disabled={busy || (pendingClose.dataTransferred !== false && !(pendingClose.nasDataPath || nasPath).trim()) || (pendingClose.dataTransferred === true && studentFileSeen === null)}
                   onClick={() =>
                     void patchOperation(pendingClose.id, "student_close", { nasDataPath: nasPath, studentFileSeen })
                   }
@@ -816,8 +843,11 @@ export function AnimalLifecycleHub() {
                     <li key={op.id} className="rounded-lg bg-white/60 p-2 text-xs">
                       <span className="font-semibold text-thu">{op.title}</span> · {KIND_LABEL[op.kind]} ·{" "}
                       {OP_STATUS[op.status]} · 技术员 {op.technicianName}
+                      {op.status === "closed" && op.dispatchOpType === "perfusion" && op.technicianUserId === user?.id && <Link className="ml-2 underline text-thu" href={`/animals/task-handle?animalId=${encodeURIComponent(op.animalId)}&operationId=${encodeURIComponent(op.id)}`}>修改灌流提交记录</Link>}
                       {op.status === "force_closed" && <p className="mt-1 text-amber-800">{op.closedAt ? `终止时间：${op.closedAt.slice(0,19).replace("T"," ")} · ` : ""}操作人：{op.forceClosedByName || "未记录"} · 原因：{op.forceCloseReason || "未记录"}</p>}
                       {op.assistantNames ? <p>协助完成人：{op.assistantNames}</p> : null}
+                      {op.resultNote && <p>结果说明：{op.resultNote}</p>}
+                      {typeof op.dataTransferred === "boolean" && <p>是否传输数据：{op.dataTransferred ? "是" : "否"}</p>}
                       {op.resultImageUrls?.length ? (
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {op.resultImageUrls.map((url) => (
@@ -839,7 +869,7 @@ export function AnimalLifecycleHub() {
               )}
             </div>
 
-            {taskRecords.some(task=>task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))) && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">已强制终止的派发任务</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))).map(task=><li key={task.id} className="rounded bg-amber-50 p-2"><span className="font-semibold">{({signal_collection:"信号采集",ephys:"光标记",behavior:"行为学",surgery:"手术",perfusion:"灌流取材",other:"其他",sectioning:"切片",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死"} as Record<string,string>)[task.opType] || task.opType} · 已强制终止</span><p>任务负责人：{task.assigneeName} · 终止时间：{task.completedAt?.slice(0,19).replace("T"," ") || "未记录"}</p><p>操作人：{task.forceRequest?.requestedByName || "未记录"} · 原因：{task.forceRequest?.reason || task.receiptNote || "未记录"}</p></li>)}</ul></div>}
+            {taskRecords.some(task=>(task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))) || (task.status === "done" && task.receiptNote?.includes("强制处理回执"))) && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">强制处理记录</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>(task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))) || (task.status === "done" && task.receiptNote?.includes("强制处理回执"))).map(task=><li key={task.id} className="rounded bg-amber-50 p-2"><span className="font-semibold">{({signal_collection:"信号采集",ephys:"光标记",behavior:"行为学",surgery:"手术",perfusion:"灌流取材",other:"其他",sectioning:"切片",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死"} as Record<string,string>)[task.opType] || task.opType} · {task.status === "cancelled" ? "已强制终止" : "已强制处理"}</span><p>任务负责人：{task.assigneeName} · 处理时间：{task.completedAt?.slice(0,19).replace("T"," ") || "未记录"}</p><p>操作人：{task.forceRequest?.requestedByName || "未记录"} · 原因：{task.forceRequest?.reason || task.receiptNote || "未记录"}</p></li>)}</ul></div>}
             {taskRecords.filter(task=>task.status === "done").length > 0 && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">已完成的派发任务</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>task.status === "done").map(task=><li key={task.id} className="rounded bg-white/50 p-2">{task.completedAt?.slice(0,19).replace("T"," ") || "时间未记录"} · {({sectioning:"切片",other:"其他",perfusion:"灌流取材",surgery:"手术",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水"} as Record<string,string>)[task.opType] || task.opType} · {task.assigneeName}{task.note ? ` · ${task.note}` : ""}{task.receiptNote ? ` · ${task.receiptNote}` : ""}</li>)}</ul></div>}
             {traces.length ? (
               <div className="mt-4 border-t border-white/40 pt-3">

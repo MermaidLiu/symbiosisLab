@@ -222,7 +222,8 @@ export async function PATCH(req: NextRequest) {
         fail = "forbidden";
         return;
       }
-      if (op.status !== "open" && op.status !== "tech_submitted") {
+      const correctingPerfusion = op.status === "closed" && op.dispatchOpType === "perfusion" && op.requiresNas === false;
+      if (op.status !== "open" && op.status !== "tech_submitted" && !correctingPerfusion) {
         fail = "invalid_state";
         return;
       }
@@ -230,12 +231,12 @@ export async function PATCH(req: NextRequest) {
       if (typeof body.dataTransferred !== "boolean" || (body.dataTransferred && !images.length)) { fail = "transfer_photo_required"; return; }
       op.assistantNames = String(body.assistantNames || "").trim().slice(0,500);
       op.dataTransferred = body.dataTransferred;
-      op.status = "tech_submitted";
+      if (!correctingPerfusion) op.status = "tech_submitted";
       op.techSubmittedAt = now;
       const isSurgery=op.dispatchOpType==="surgery"||(!op.dispatchOpType&&op.kind==="other"&&(s.animalOpTasks||[]).some(t=>t.status==="scheduled"&&t.opType==="surgery"&&t.assigneeUserId===op.technicianUserId&&t.animalIds.includes(op.animalId)));
       if(isSurgery)animal.surgeryCompletedAt=now;
       const exitsCage = isSurgery || op.dispatchOpType === "perfusion";
-      op.requiresNas = !exitsCage;
+      op.requiresNas = !exitsCage && op.dataTransferred === true;
       op.backfill = isBackfillProcessing(op.startedAt || op.createdAt, now);
       animal.lastOpBackfill = op.backfill;
       op.resultNote = String(body.resultNote ?? "").trim();
@@ -253,10 +254,10 @@ export async function PATCH(req: NextRequest) {
         action: "tech_submit",
         userId: user.id,
         userName: user.name,
-        details: `${op.backfill ? "【补录】" : ""}技术员提交实验结果：${op.resultNote || "—"}`,
+        details: `${op.backfill ? "【补录】" : ""}${correctingPerfusion ? "技术员修改灌流提交记录" : "技术员提交实验结果"}：${op.resultNote || "—"}`,
         operationId: op.id,
       });
-      if (exitsCage) {
+      if (exitsCage && !correctingPerfusion) {
         op.status = "closed";
         op.closedAt = now;
         if (op.dispatchOpType === "perfusion") {
@@ -281,7 +282,7 @@ export async function PATCH(req: NextRequest) {
       if (op.studentUserId !== user.id && !canSuperviseAnimalFacility(user.roles)) return;
       if (op.status !== "tech_submitted") return;
       const nas = String(op.nasDataPath || body.nasDataPath || "").trim();
-      if (op.requiresNas !== false && !nas) return;
+      if (op.dataTransferred !== false && op.requiresNas !== false && !nas) return;
       if (op.dataTransferred === true && typeof body.studentFileSeen !== "boolean") { fail = "file_confirmation_required"; return; }
       if (op.dataTransferred === true && body.studentFileSeen === false) {
         op.studentFileSeen = false;
@@ -374,7 +375,7 @@ export async function PATCH(req: NextRequest) {
       pushNotificationToUsers(s, [notifyStudentId!], {
         title: isClosed ? `操作已完成：${operationName}` : `已完成${operationName}，请处理数据确认`,
         titleEn: isClosed ? "Operation completed" : "Experiment submitted — upload NAS path",
-        message: isClosed ? `小鼠 ${animalName} 的「${operationName}」已完成${details}。结果已同步，无需填写 NAS 路径。` : `小鼠 ${animalName} 的「${operationName}」技术员阶段已完成${details}。请填写 NAS 路径，并反馈是否在文件夹看到传输文件后完成闭环。`,
+        message: isClosed ? `小鼠 ${animalName} 的「${operationName}」已完成${details}。结果已同步，无需填写 NAS 路径。` : completed.dataTransferred === false ? `小鼠 ${animalName} 的「${operationName}」技术员阶段已完成${details}。本次未传输数据，请确认结果后完成闭环，无需填写 NAS 路径。` : `小鼠 ${animalName} 的「${operationName}」技术员阶段已完成${details}。请填写 NAS 路径，并反馈是否在文件夹看到传输文件后完成闭环。`,
         messageEn: isClosed ? `Operation completed for ${(updated as ExperimentOperation).animalId}.` : `Technician submitted results for ${(updated as ExperimentOperation).animalId}. Upload NAS path to close.`,
         link: `/animals/lifecycle?animalId=${(updated as ExperimentOperation).animalId}`,
         kind: "experiment_operation",

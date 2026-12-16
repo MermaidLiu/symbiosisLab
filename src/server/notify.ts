@@ -11,8 +11,8 @@ import {
 export function cageChangeRecipientIds(store: DbStore, ownerId?: string): string[] {
   return store.users.filter(user => {
     const isFacilityContact = ["徐子翔", "许子翔"].includes(user.name.trim()) && canReceiveAnimalOps(user.roles);
-    const isStudentOwner = user.id === ownerId && !canReceiveAnimalOps(user.roles);
-    return isFacilityContact || isStudentOwner;
+    const isOwner = Boolean(ownerId) && user.id === ownerId;
+    return isFacilityContact || isOwner;
   }).map(user => user.id);
 }
 
