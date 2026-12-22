@@ -531,7 +531,7 @@ export async function PATCH(req: NextRequest) {
         other: "其他",
       };
       const opZh = opLabel[next.opType] ?? next.opType;
-      const receipt = `${displayName(user)} 已完成「${opZh}」：${next.animalIds.join("、")}${next.note ? `；任务说明：${next.note}` : ""}${next.receiptNote ? `；处理说明：${next.receiptNote}` : ""}`;
+      const receipt = `${displayName(user)} 已完成「${opZh}」：${next.animalIds.map(id=>findAnimal(s,id)?.displayName || id).join("、")}${next.note ? `；任务说明：${next.note}` : ""}${next.receiptNote ? `；处理说明：${next.receiptNote}` : ""}`;
       const recipientIds = new Set([next.createdByUserId, ...next.animalIds.map(aid=>findAnimal(s,aid)?.claimantUserId).filter((id): id is string => Boolean(id))]);
       for (const recipientId of recipientIds) s.notifications.unshift({
         id: uid("ntf"),

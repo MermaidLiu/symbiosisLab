@@ -342,7 +342,7 @@ export function TechTaskHandle() {
           </FluentButton>
         }
       />
-      {batchAnimals.length > 1 && <GlassPanel className="mx-6 mt-4"><h2 className="font-semibold text-thu">本次任务 · {batchAnimals.length} 只小鼠</h2><p className="mt-1 text-xs text-lab-muted">请选择小鼠，逐只核验并提交处理结果；切换时暂存当前草稿。</p><div className="mt-3 flex flex-wrap gap-2">{batchAnimals.map(item => <Link key={item.id} href={`/animals/task-handle?animalId=${encodeURIComponent(item.id)}${task?.id ? `&taskId=${encodeURIComponent(task.id)}` : ""}`} onClick={e=>{if(uploading || !saveDraft())e.preventDefault();}} className={`rounded-lg border px-3 py-2 text-sm ${item.id === animalId ? "border-purple-600 bg-purple-50 text-purple-900" : "border-slate-200 bg-white"}`}>{item.name}{item.name !== item.id ? `（${item.id}）` : ""} · {item.status}</Link>)}</div></GlassPanel>}
+      {batchAnimals.length > 1 && <GlassPanel className="mx-6 mt-4"><h2 className="font-semibold text-thu">本次任务 · {batchAnimals.length} 只小鼠</h2><p className="mt-1 text-xs text-lab-muted">请选择小鼠，逐只核验并提交处理结果；切换时暂存当前草稿。</p><div className="mt-3 flex flex-wrap gap-2">{batchAnimals.map(item => <Link key={item.id} href={`/animals/task-handle?animalId=${encodeURIComponent(item.id)}${task?.id ? `&taskId=${encodeURIComponent(task.id)}` : ""}`} onClick={e=>{if(uploading || !saveDraft())e.preventDefault();}} className={`rounded-lg border px-3 py-2 text-sm ${item.id === animalId ? "border-purple-600 bg-purple-50 text-purple-900" : "border-slate-200 bg-white"}`}>{item.name} · {item.status}</Link>)}</div></GlassPanel>}
       <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-24 md:p-6">
         {error ? (
           <p className="mb-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
@@ -357,7 +357,7 @@ export function TechTaskHandle() {
                 用手机微信扫描右侧小程序码并登录技术员账号，再在小程序内扫描笼上二维码。
               </p>
               <p className="text-xs font-medium text-lab-muted">学生派发的 Animal ID（须一致）</p>
-              <p className="font-mono text-2xl font-bold tracking-wide text-thu">{animalId || "—"}</p>
+              <p className="font-mono text-2xl font-bold tracking-wide text-thu">{animal?.displayName || animalId || "—"}</p>
               {animal ? (
                 <p className="text-sm text-lab-muted">
                   {animal.strain} · 笼位 {animal.cageLocation || animal.cageId || "—"} · 认领：
@@ -400,7 +400,7 @@ export function TechTaskHandle() {
           </p>
           <p className="mb-3 text-sm text-lab-muted">
             在小程序扫笼码后，将识别结果（或测试笼号如 ML0001）填入下方核对。必须与派发 ID{" "}
-            <span className="font-mono font-semibold text-thu">{animalId}</span> 为同一只鼠。
+            <span className="font-mono font-semibold text-thu">{animal?.displayName || animalId}</span> 为同一只鼠。
           </p>
           <div className="flex flex-wrap items-end gap-2">
             <FluentInput

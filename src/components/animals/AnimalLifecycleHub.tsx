@@ -688,7 +688,7 @@ export function AnimalLifecycleHub() {
             {isStudent && pendingClose && pendingClose.studentUserId === user.id ? (
               <div className="mb-4 space-y-2 rounded-lg bg-violet-50/80 p-3">
                 <p className="text-xs font-medium text-violet-900">
-                  技术员已完成「{pendingClose.title}」，{pendingClose.dataTransferred === false ? "本次未传输数据，请确认结果后完成闭环。" : "请确认指定路径中是否看到文件。"}
+                  技术员已完成「{pendingClose.title}」，{pendingClose.requiresNas === false || pendingClose.dataTransferred === false ? "请确认结果后完成闭环。" : "请确认指定路径中是否看到文件。"}
                 </p>
                 <div className="space-y-1 rounded-lg bg-white p-3 text-sm">
                   <p>技术员：{pendingClose.technicianName || "未记录"}</p>
@@ -697,17 +697,17 @@ export function AnimalLifecycleHub() {
                   <p>是否传输数据：{pendingClose.dataTransferred === true ? "是" : pendingClose.dataTransferred === false ? "否" : "未记录"}</p>
                   {pendingClose.resultImageUrls?.length ? <div className="flex flex-wrap gap-2">{pendingClose.resultImageUrls.map((url,index)=><PhotoPreview key={`${url}-${index}`} src={url} alt="技术员提交的结果图片" className="h-20 w-20 object-cover" />)}</div> : <p>结果图片：未上传</p>}
                 </div>
-                {pendingClose.dataTransferred !== false && <FluentInput
+                {pendingClose.requiresNas !== false && pendingClose.dataTransferred !== false && <FluentInput
                   label="NAS 数据路径"
                   value={pendingClose.nasDataPath || nasPath}
                   disabled={!!pendingClose.nasDataPath}
                   onChange={(e) => setNasPath(e.target.value)}
                   placeholder="\\\\NAS\\lab\\project\\mouse001\\"
                 />}
-                {pendingClose.dataTransferred === true ? <label className="block text-sm">是否在文件夹中看到此文件<select className="ml-2 rounded border p-2" value={studentFileSeen === null ? "" : String(studentFileSeen)} onChange={(e) => setStudentFileSeen(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否（通知技术员核查）</option></select></label> : null}
+                {pendingClose.requiresNas !== false && pendingClose.dataTransferred === true ? <label className="block text-sm">是否在文件夹中看到此文件<select className="ml-2 rounded border p-2" value={studentFileSeen === null ? "" : String(studentFileSeen)} onChange={(e) => setStudentFileSeen(e.target.value === "" ? null : e.target.value === "true")}><option value="">请选择</option><option value="true">是</option><option value="false">否（通知技术员核查）</option></select></label> : null}
                 <FluentButton variant="outline" disabled={busy} onClick={()=>{const reason=window.prompt("请输入退回原因，技术员将重新提交：");if(reason?.trim())void patchOperation(pendingClose.id,"student_return",{reason:reason.trim()});}}>退回技术员重新提交</FluentButton>
                 <FluentButton
-                  disabled={busy || (pendingClose.dataTransferred !== false && !(pendingClose.nasDataPath || nasPath).trim()) || (pendingClose.dataTransferred === true && studentFileSeen === null)}
+                  disabled={busy || (pendingClose.requiresNas !== false && pendingClose.dataTransferred !== false && !(pendingClose.nasDataPath || nasPath).trim()) || (pendingClose.requiresNas !== false && pendingClose.dataTransferred === true && studentFileSeen === null)}
                   onClick={() =>
                     void patchOperation(pendingClose.id, "student_close", { nasDataPath: nasPath, studentFileSeen })
                   }
