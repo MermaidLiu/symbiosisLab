@@ -138,9 +138,11 @@ export function completeScheduledTasksAfterExperimentClose(
 
 /** 修复已闭环但仍显示「已派发」的陈旧数据（列表刷新时调用） */
 export function reconcileDispatchStateForAnimal(store: DbStore, animalId: string): void {
-  if (isExperimentActiveForAnimal(store, animalId)) return;
+  if (openOperationForAnimal(store, animalId)) return;
   const animal = findAnimal(store, animalId);
   if (!animal) return;
+  // A stale lock is safe to clear only when a recorded operation has actually ended.
+  if (!(store.experimentOperations || []).some(op => op.animalId === animalId && (op.status === "closed" || op.status === "force_closed"))) return;
 
   if (animal.technicianUserId || animal.technicianName) {
     animal.technicianUserId = undefined;
@@ -149,6 +151,7 @@ export function reconcileDispatchStateForAnimal(store: DbStore, animalId: string
   if (animal.registrationStatus === "in_experiment") {
     setRegistrationStatus(animal, "awaiting_experiment");
   }
+  animal.animalLock = false;
 
   const now = new Date().toISOString();
   completeScheduledTasksAfterExperimentClose(

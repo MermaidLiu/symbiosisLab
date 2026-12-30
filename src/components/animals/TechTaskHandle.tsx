@@ -115,7 +115,7 @@ export function TechTaskHandle() {
         setCageInput(draft?.cageInput || "");
         const valid = Boolean(draft?.verified && draft.cageInput && draft.verifiedCageId === (data.animal.cageId || "") && draft.verifiedCageLocation === (data.animal.cageLocation || ""));
         setVerified(valid);
-        setVerifyMsg(valid ? `核验通过：${data.animal.id}（笼位 ${data.animal.cageLocation || data.animal.cageId || "—"}）` : draft?.verified ? "笼位已变更，请重新核验。" : "");
+        setVerifyMsg(valid ? `核验通过：${data.animal.displayName || data.animal.id}（笼位 ${data.animal.cageLocation || data.animal.cageId || "—"}）` : draft?.verified ? "笼位已变更，请重新核验。" : "");
       }
       if (op?.status === "tech_submitted" || op?.status === "closed") {
         setVerified(true);
@@ -197,12 +197,12 @@ export function TechTaskHandle() {
         null;
       setOperation(op);
       setVerified(true);
-      setVerifyMsg(`核验通过：${found.id}（笼位 ${found.cageLocation || found.cageId || "—"}）`);
+      setVerifyMsg(`核验通过：${found.displayName || found.id}（笼位 ${found.cageLocation || found.cageId || "—"}）`);
     } catch {
       // 离线兜底：仅用本地 animal 字段比对
       if (codesMatch(raw, animal, animalId)) {
         setVerified(true);
-        setVerifyMsg(`核验通过：${animalId}`);
+        setVerifyMsg(`核验通过：${animal?.displayName || animalId}`);
       } else {
         setVerified(false);
         setVerifyMsg(`笼码与派发 ID ${animalId} 不一致`);

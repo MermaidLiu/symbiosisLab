@@ -54,6 +54,12 @@ const OP_STATUS: Record<string, string> = {
   force_closed: "已强制终止",
 };
 
+function localTime(value?: string): string {
+  if (!value) return "未记录";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("zh-CN", { hour12: false });
+}
+
 // 兼容历史记录：旧数据中写入了英文动作，新记录由接口直接写入完整中文说明。
 function readableTraceDetails(details: string) {
   return details
@@ -112,7 +118,7 @@ function buildFlow(
       label: "扫码录入 · 分配 ID",
       done: enrolled,
       active: !enrolled,
-      detail: animal.id,
+      detail: animal.displayName || animal.id,
     },
     {
       key: "dispatch",
@@ -204,6 +210,7 @@ export function AnimalLifecycleHub() {
   const params = useSearchParams();
   const [animals, setAnimals] = useState<ManagedAnimal[]>([]);
   const [taskRecords,setTaskRecords] = useState<AnimalOpTask[]>([]);
+  const lookupSequence = useRef(0);
   const [operations, setOperations] = useState<ExperimentOperation[]>([]);
   const [traces, setTraces] = useState<AnimalLifecycleTraceEvent[]>([]);
   const [scanId, setScanId] = useState(params.get("animalId") ?? "");
@@ -235,7 +242,7 @@ export function AnimalLifecycleHub() {
   const isTech = user ? isAnimalExperimentTechnician(user.roles) : false;
   const isSupervisor = user ? canSuperviseAnimalFacility(user.roles) : false;
   const requestedTaskId = params.get("taskId");
-  const activeSimpleTask = taskRecords.find(task => task.status === "scheduled" && task.id === requestedTaskId) || (!requestedTaskId ? taskRecords.find(task => task.status === "scheduled" && task.assigneeUserId === user?.id) : undefined);
+  const activeSimpleTask = taskRecords.find(task => task.status === "scheduled" && task.animalIds.includes(selected?.id || "") && task.id === requestedTaskId) || (!requestedTaskId ? taskRecords.find(task => task.status === "scheduled" && task.animalIds.includes(selected?.id || "") && task.assigneeUserId === user?.id) : undefined);
 
   const load = useCallback(async () => {
     setError("");
@@ -264,6 +271,7 @@ export function AnimalLifecycleHub() {
   async function lookup(id: string) {
     const animalId = id.trim();
     if (!animalId) return;
+    const requestSequence = ++lookupSequence.current;
     setBusy(true);
     setError("");
     try {
@@ -273,15 +281,16 @@ export function AnimalLifecycleHub() {
       );
       if (!res.ok) { const problem=await res.json().catch(()=>({})); throw new Error(problem.error || "not_found"); }
       const data = await res.json();
+      if (requestSequence !== lookupSequence.current) return;
       setSelected(data.animal);
       setTaskRecords(data.tasks || []);
       setTaskReceipt(""); setTaskPhotos([]);
       setDataTransferred(null);
       setStudentFileSeen(null);
       setPhotoUrls([]);
-      setOperations(data.operations ?? []);
+      setOperations(previous => [...previous.filter(op => op.animalId !== data.animal.id), ...(data.operations ?? [])]);
       setTraces(data.traces ?? []);
-      setScanId(animalId);
+      setScanId(data.animal.displayName || animalId);
     } catch (e) {
       setError(e instanceof Error && e.message === "ambiguous_animal" ? "有多只小鼠使用这个名称，请使用唯一的小鼠 ID 或二维码编号查询。" : "未找到该小鼠，请检查小鼠名、ID 或二维码编号");
       setSelected(null);
@@ -298,6 +307,18 @@ export function AnimalLifecycleHub() {
       if(selected) await lookup(selected.id);
       setTaskMessage("任务已确认完成，已通知派发人及小鼠所属人。");
     } catch(e) { setError(e instanceof Error ? `任务处理失败：${e.message}` : "任务处理失败"); } finally { setBusy(false); }
+  }
+
+  async function editCompletedTask(task: AnimalOpTask) {
+    const note = window.prompt("修改完成备注", task.receiptNote || "");
+    if (note === null) return;
+    setBusy(true); setError("");
+    try {
+      const res = await fetch("/api/animal-op-tasks", {method:"PATCH",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:task.id,receiptNote:note})});
+      if (!res.ok) throw new Error("保存失败");
+      if (selected) await lookup(selected.id);
+      setTaskMessage("完成备注已修改。");
+    } catch { setError("修改失败，请重试。"); } finally { setBusy(false); }
   }
 
   async function uploadTaskPhotos(files: FileList | null) {
@@ -602,7 +623,7 @@ export function AnimalLifecycleHub() {
             {activeSimpleTask ? (
               <div className="mb-4 rounded-xl border border-violet-200 bg-violet-50 p-3">
                 <p className="font-semibold text-thu">待处理任务：{({fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死",perfusion:"灌流",ephys:"光标记",other:"其他",sectioning:"切片"} as Record<string,string>)[activeSimpleTask.opType] || activeSimpleTask.opType}</p>
-                <p className="mt-1 text-xs text-lab-muted">小鼠 {activeSimpleTask.animalIds.join("、")} · 派发人 {activeSimpleTask.createdByName}{activeSimpleTask.note ? ` · ${activeSimpleTask.note}` : ""}</p>
+                <p className="mt-1 text-xs text-lab-muted">小鼠 {activeSimpleTask.animalIds.map(id => (id === selected.id ? selected.displayName : undefined) || animals.find(a => a.id === id)?.displayName || id).join("、")} · 派发人 {activeSimpleTask.createdByName}{activeSimpleTask.note ? ` · ${activeSimpleTask.note}` : ""}</p>
                 {(activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames) && <p className="mt-1 text-sm">派发时安排的协助人：{activeSimpleTask.plannedAssistantNames || activeSimpleTask.assistantNames}（实际协助人请在完成时填写）</p>}
                 {activeSimpleTask.assigneeUserId===user.id && (selected.exitedAt || selected.deathAt || selected.status === "deceased") && <div className="mt-3 space-y-2"><label className="block text-sm">完成备注（可选）<textarea className="mt-1 block w-full rounded border p-2" value={taskReceipt} onChange={e=>setTaskReceipt(e.target.value)} /></label><label className="block text-sm">完成图片（可选）<input className="mt-1 block" type="file" accept="image/*" multiple disabled={taskUploading || busy} onChange={e=>{void uploadTaskPhotos(e.target.files);e.target.value="";}} /></label>{taskUploading && <p className="text-xs">图片上传中…</p>}<div className="flex flex-wrap gap-2">{taskPhotos.map((url,index)=><div key={`${url}-${index}`}><PhotoPreview src={url} alt="任务完成图片" className="h-20 w-20 object-cover"/><button type="button" className="text-sm text-red-700" onClick={()=>setTaskPhotos(previous=>previous.filter((_,i)=>i!==index))}>移除</button></div>)}</div></div>}
                 {activeSimpleTask.forceRequest && <div className="mt-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{activeSimpleTask.forceRequest.requestedByName} 申请强制终止，原因：{activeSimpleTask.forceRequest.reason}。{activeSimpleTask.forceRequest.requiredUserIds.includes(user.id) && !activeSimpleTask.forceRequest.approvedUserIds.includes(user.id) && <FluentButton disabled={busy} onClick={()=>void confirmForcedTermination(activeSimpleTask)}>确认强制终止</FluentButton>}</div>}
@@ -610,7 +631,7 @@ export function AnimalLifecycleHub() {
               </div>
             ) : null}
             <div className="mb-4">
-              <h3 className="text-lg font-bold text-thu">{selected.id}</h3>
+              <h3 className="text-lg font-bold text-thu">{selected.displayName || selected.id}</h3>
               {(selected.deathAt || selected.status === "deceased") && (selected.claimantUserId === user?.id || isSupervisor) && <FluentButton className="mt-2" onClick={()=>setPostMortemAssign(true)}>派发死亡后任务</FluentButton>}
               <p className="text-sm text-lab-muted">
                 {selected.strain} · {selected.cageLocation} · 认领：{selected.claimantName || "—"} ·
@@ -843,6 +864,8 @@ export function AnimalLifecycleHub() {
                     <li key={op.id} className="rounded-lg bg-white/60 p-2 text-xs">
                       <span className="font-semibold text-thu">{op.title}</span> · {KIND_LABEL[op.kind]} ·{" "}
                       {OP_STATUS[op.status]} · 技术员 {op.technicianName}
+                      <p>技术员完成时间：{localTime(op.techSubmittedAt)}</p>
+                      {op.status === "closed" && <p>闭环时间：{localTime(op.closedAt)}</p>}
                       {op.status === "closed" && op.dispatchOpType === "perfusion" && op.technicianUserId === user?.id && <Link className="ml-2 underline text-thu" href={`/animals/task-handle?animalId=${encodeURIComponent(op.animalId)}&operationId=${encodeURIComponent(op.id)}`}>修改灌流提交记录</Link>}
                       {op.status === "force_closed" && <p className="mt-1 text-amber-800">{op.closedAt ? `终止时间：${op.closedAt.slice(0,19).replace("T"," ")} · ` : ""}操作人：{op.forceClosedByName || "未记录"} · 原因：{op.forceCloseReason || "未记录"}</p>}
                       {op.assistantNames ? <p>协助完成人：{op.assistantNames}</p> : null}
@@ -871,6 +894,7 @@ export function AnimalLifecycleHub() {
 
             {taskRecords.some(task=>(task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))) || (task.status === "done" && task.receiptNote?.includes("强制处理回执"))) && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">强制处理记录</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>(task.status === "cancelled" && (task.forceRequest || task.receiptNote?.includes("强制终止"))) || (task.status === "done" && task.receiptNote?.includes("强制处理回执"))).map(task=><li key={task.id} className="rounded bg-amber-50 p-2"><span className="font-semibold">{({signal_collection:"信号采集",ephys:"光标记",behavior:"行为学",surgery:"手术",perfusion:"灌流取材",other:"其他",sectioning:"切片",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水",euthanasia:"处死"} as Record<string,string>)[task.opType] || task.opType} · {task.status === "cancelled" ? "已强制终止" : "已强制处理"}</span><p>任务负责人：{task.assigneeName} · 处理时间：{task.completedAt?.slice(0,19).replace("T"," ") || "未记录"}</p><p>操作人：{task.forceRequest?.requestedByName || "未记录"} · 原因：{task.forceRequest?.reason || task.receiptNote || "未记录"}</p></li>)}</ul></div>}
             {taskRecords.filter(task=>task.status === "done").length > 0 && <div className="mt-4 border-t border-white/40 pt-3"><h4 className="mb-2 text-sm font-semibold">已完成的派发任务</h4><ul className="space-y-2 text-xs">{taskRecords.filter(task=>task.status === "done").map(task=><li key={task.id} className="rounded bg-white/50 p-2">{task.completedAt?.slice(0,19).replace("T"," ") || "时间未记录"} · {({sectioning:"切片",other:"其他",perfusion:"灌流取材",surgery:"手术",fasting:"禁食",water_deprivation:"禁水",stop_fasting:"停止禁食",stop_water_deprivation:"停止禁水"} as Record<string,string>)[task.opType] || task.opType} · {task.assigneeName}{task.note ? ` · ${task.note}` : ""}{task.receiptNote ? ` · ${task.receiptNote}` : ""}</li>)}</ul></div>}
+            {taskRecords.filter(task=>task.status === "done" && task.opType === "other" && task.assigneeUserId === user.id && (selected.exitedAt || selected.deathAt || selected.status === "deceased")).map(task=><button key={task.id} disabled={busy} className="mt-2 rounded border border-violet-300 px-3 py-2 text-sm text-violet-800" onClick={()=>void editCompletedTask(task)}>修改「{task.note || "其他"}」完成备注</button>)}
             {traces.length ? (
               <div className="mt-4 border-t border-white/40 pt-3">
                 <h4 className="mb-2 text-sm font-semibold">操作日志</h4>
@@ -878,7 +902,7 @@ export function AnimalLifecycleHub() {
                   {traces.map((t) => (
                     <li key={t.id} className="rounded bg-white/50 p-2">
                       <span className="text-lab-muted">
-                        {t.timestamp.slice(0, 19).replace("T", " ")}
+                        {localTime(t.timestamp)}
                       </span>
                       · {t.userName} · {readableTraceDetails(t.details)}
                     </li>
@@ -914,7 +938,7 @@ export function AnimalLifecycleHub() {
                             className="flex w-full flex-col gap-1 py-2.5 text-left hover:bg-white/40 sm:flex-row sm:items-center sm:justify-between"
                             onClick={() => void lookup(a.id)}
                           >
-                            <span className="font-medium text-thu">{a.id}</span>
+                            <span className="font-medium text-thu">{a.displayName || a.id}</span>
                             <span className="text-xs text-lab-muted">
                               {STATUS_LABEL[a.registrationStatus ?? ""] ?? "—"}
                               {active ? ` · 当前：${active}` : ""}

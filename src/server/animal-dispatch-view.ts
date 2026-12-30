@@ -1,5 +1,5 @@
 import { DbStore } from "@/server/store";
-import { openOperationForAnimal, isExperimentActiveForAnimal } from "@/server/animal-lifecycle";
+import { openOperationForAnimal, isExperimentActiveForAnimal, operationBelongsToTask } from "@/server/animal-lifecycle";
 import { ManagedAnimal } from "@/types/animal-management";
 import { AnimalOpTask } from "@/types/animal-ops";
 
@@ -24,7 +24,11 @@ export function activeScheduledTaskForAnimal(
   animalId: string
 ): AnimalOpTask | undefined {
   const list = store.animalOpTasks ?? [];
-  return list.find((t) => t.status === "scheduled" && t.animalIds.includes(animalId));
+  return list.find((t) => {
+    if (t.status !== "scheduled" || !t.animalIds.includes(animalId)) return false;
+    const op = (store.experimentOperations || []).find(o => o.animalId === animalId && operationBelongsToTask(store, o, t));
+    return !op || (op.status !== "closed" && op.status !== "force_closed");
+  });
 }
 
 /**
@@ -50,7 +54,7 @@ export function withDispatchListFields(
     const opLabel = task ? OP_TYPE_LABEL[task.opType] || task.opType : op.title || "实验";
     progress = `待技术员处理（${opLabel}）`;
   } else if (op?.status === "tech_submitted") {
-    progress = "待学生 NAS 闭环";
+    progress = op.requiresNas === false || op.dataTransferred === false ? "待学生确认闭环" : "待学生 NAS 闭环";
   } else if (task) {
     const opLabel = OP_TYPE_LABEL[task.opType] || task.opType;
     progress = `待技术员处理（${opLabel}）`;
